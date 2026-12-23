@@ -1,0 +1,135 @@
+# WinPerch guide
+
+**English** · [Türkçe](guide.tr.md) · [Back to the README](../README.md)
+
+## Dock
+
+- **Apps:** left click opens, brings to the front or minimises. Middle click opens a new window.
+- **Right-click menu:** drawn on the dock's own glass; arrow keys, Enter and Esc work too. It lists the app's recent files and own shortcuts, then pin and close.
+- **Unread count:** unread notifications are written on the icon and cleared when the app comes to the front.
+- **Order:** drag pinned icons to arrange them. An app that wants attention gets a red dot.
+- **Drag to pin:** drag a shortcut, program, folder or file from the desktop or Explorer onto the dock; it is pinned where the line shows. The original stays in place.
+- **Folders:** hold a pinned icon over another one for a moment and let go, or right-click and choose to add it to a folder. Click opens it, clicking its name renames it. Right click takes an app out or dissolves the folder.
+- **Previews:** rest the pointer on an open app to see its windows live.
+- **Background apps:** the arrow button shows the tray icons; single, double and right clicks are passed on to the app.
+- **Every display:** each monitor has its own dock. Background apps are on the main display only.
+- **Volume:** the mouse wheel over the dock changes the volume, right click on the speaker mutes, left click opens the sound panel: output device and the volume of each app.
+- **Sound bars:** off at first. When on, bars above the dock move with the sound: bass on the left, treble on the right. Only what the speakers play is measured; the microphone is not used and nothing is recorded. They stop in full-screen games. Their look is chosen in Settings, **Sound bars**, with a live preview.
+- **Quick settings:** Bluetooth, dark mode, microphone and night light. A red dot on the icon means the microphone is off.
+- **Network:** the connection, the Wi-Fi switch and nearby networks. Click a known network to connect; the password of a new one is typed in Windows' own window.
+- **Notifications:** the bell lists Windows notifications. Click opens the app, the cross removes one, **Clear all** removes all.
+- **Virtual desktops:** each dot is a desktop, the long one is the current one. Click to switch, add or close.
+- **WinPerch apps:** a button that opens Calc, Paint, Notes, Pictures and Clock.
+- **Calendar:** click the clock.
+- **Update mark:** appears only when a newer WinPerch is out, and opens the update page.
+- **Desktop:** the thin line at the far right shows the desktop; click again to bring the windows back.
+
+## Start menu
+
+The Start button on the dock opens it. Type to search apps, files and Windows settings; up and down choose, Enter opens, Tab changes the page.
+Close names are found even with typing mistakes.
+Calculations (`125*8`, `(3.5+2)/4`, `2^10`, `200+%15`) show the result at the top and Enter copies it. The Perch search does the same.
+Units and currencies are converted too, such as `5 mil km`, `100 f c` or `20 usd eur`.
+
+- **Home:** pinned apps, folders, programs added in the last month and recent files.
+- **All programs:** in alphabetical order; the letters on the right jump to a section.
+- **Folders:** made with the new folder button or by dropping one program on another. Click the name to rename.
+- **Right click:** pin to Start or to the dock, add to a folder, run as administrator, open Windows' uninstall page.
+- **Customise:** the brush button at the top right sets the icon size, menu size, first page and what is shown.
+- **Bottom row:** account, this PC, documents, downloads, pictures, Windows settings and power.
+
+The install date of Store apps is not known: those that appear after WinPerch first ran count as new.
+
+The Win key and Ctrl+Esc open this menu instead of Windows' own. Shortcuts such as Win+E do not change. Turn it off in Settings, General.
+A keyboard hook is used for this: it only looks at whether the Win key was pressed alone and does not record keys. It is not installed while the option is off.
+
+## WinPerch apps
+
+They are in the apps button on the dock, on the Apps page of the Perch, in the start menu and in search, and can be pinned. Each runs in its own window and uses no memory while closed.
+
+- **WinPerch Calc:** the four operations, percent, brackets, powers and square root, with buttons or the keyboard. Enter writes the result, Ctrl+C copies, Esc clears.
+  The last 50 calculations stay at the side until the window closes. The converter (Ctrl+Tab) handles currency, length, weight, temperature, area, volume, speed and data size.
+  Rates are the daily selling rates of the central bank of Türkiye, not live market prices; their date is shown.
+- **WinPerch Paint:** pen, highlighter, eraser, line, arrow, box, circle, fill, text, crop and colour picker. Shift straightens lines and squares boxes.
+  Ctrl+wheel zooms, dragging with the space bar moves the picture. Saves PNG or JPG and never overwrites the opened picture without asking.
+- **WinPerch Notes:** saves as you type. The pin button puts a note on the desktop, and it returns after a restart. Ctrl+N new note, Ctrl+F search.
+  Deleted notes are kept for 30 days. Notes are plain text files in `%LOCALAPPDATA%\WinPerch\notes` and are not encrypted.
+  - **To-dos:** type `[] ` at the start of a line or use the box button; Enter starts another line with a box.
+  - **Reminders:** choose a time from the bell button or type one. The Perch tells you when it is time. Notes may be closed, but WinPerch must be running; a missed reminder is shown at the next start.
+  - **Text files:** TXT, LOG and MD open in their own window. Encoding and line endings stay as they are. Files over 2 MB or that are not text are not opened.
+- **WinPerch Pictures:** browse a folder with the arrow keys. The wheel zooms, dragging moves; R and L rotate, C crops, P sends to Paint.
+  Saved files do not keep photo details such as place and date. Only the first frame of an animated GIF is shown.
+- **WinPerch Clock:** alarms, a stopwatch with laps and world clocks. The Perch rings the alarm: the Clock window may be closed, but WinPerch must be running.
+  It does not ring while the computer is off or asleep; a missed alarm is reported later.
+
+**Making them the default:** in Settings, Default apps, **Choose** opens that app's page in Windows Settings; the choice is made there, because Windows does not let programs make themselves the default.
+In the portable version the first **Choose** registers the apps; run `winperch.exe --withdraw-defaults` before deleting the folder to remove the entries.
+
+## Perch
+
+| What | How |
+|---|---|
+| Open | Move the pointer to the pill at the top centre |
+| Search | Alt+Space (Ctrl+Alt+Space if taken). Enter opens, Ctrl+Enter shows in the folder, Esc closes |
+| Volume | Volume keys, or the mouse wheel over the music page |
+| Clipboard | The last 30 texts and pictures (at most 8 pictures). Click pastes into the app in front. The pin keeps an item for good; the others are only in memory |
+| Tasks | Type a task with a time, and it reminds you when the time comes |
+| Calendar | Dots under a day are tasks. Click a day and use + to add one. The wheel changes the month |
+
+It hides in full-screen games and videos and lets go of its shortcuts. Over a maximised window it shrinks to a thin line.
+It can be shown on every display (Settings, Displays). While closed it shows the time and date, and the cover with moving bars while music plays.
+
+### File converter
+
+Drop a file on the Perch at the top centre of the screen and choose a format. The new file is saved next to the original, which does not change.
+
+| Type | Can become |
+|---|---|
+| Picture | PNG, JPG, PDF (several pictures make one PDF), TIFF, BMP |
+| Sound | MP3, M4A, WAV, FLAC |
+| Video | MP4, MP4 720p, MP3, M4A, WAV |
+| PDF | JPG, PNG (one picture per page) |
+| Word, Excel, PowerPoint | PDF (with Microsoft Office or LibreOffice installed) |
+
+Everything happens on your computer. HEIC, AVIF and some videos may need a codec extension from the Microsoft Store.
+
+### Screenshots
+
+Ctrl+Print Screen or the camera page starts one. Drag for an area, click for a window, Esc cancels. The picture goes to the clipboard and is saved as PNG in the `Screenshots` folder of your pictures.
+
+- **Edit:** draw arrows and boxes, blur an area. The result is a new file.
+- **Copy text:** copies the text in the picture, using Windows' own text recognition; the language must be installed in Windows.
+- **Pick a colour:** Ctrl+Shift+Print Screen. Click copies a code such as `#1E88E5`.
+
+### Sound mixer
+
+The volume of each app is set separately, and clicking its icon mutes it. Open it from the **Volume** title in quick settings; the speaker on the dock has the same controls.
+
+## Settings
+
+Open them from the gear page of the Perch, the tray menu, or by right-clicking an empty part of the dock.
+
+- **Look:** theme, accent colour, glass transparency; sizes of the Perch, dock and icons.
+- **Perch:** date, seconds and music, how it opens, first page, how it looks over a maximised window.
+- **Popups:** which ones are shown, and for how long.
+- **Tabs:** which pages are on the Perch (click) and their order (drag).
+- **Dock:** shape, hiding, icon growth, previews, unread counts, app names.
+- **Sound bars:** look and motion of the bars.
+- **Displays:** Perch and dock for each monitor.
+- **Default apps:** see above.
+- **General:** start with Windows, Win key, game mode, clock format, exchange rates, animation speed, language, and the version with its update check.
+
+**Language:** Turkish if Windows is in Turkish, otherwise English. The choice in Settings, General comes first; WinPerch reopens when it changes.
+
+**Game mode:** while a full-screen game or video is on the main display, WinPerch shows no popups and does less work. Back on the desktop it sums up what you missed in one line.
+
+**Themes:** Windows (its own colours and accent), black/white, sea, forest, sunset, rose and violet; the **wallpaper** theme takes its colour from your desktop picture. Every theme has a light and a dark form.
+
+## Known limits
+
+- Converting Word, Excel and PowerPoint files needs Microsoft Office or LibreOffice. Documents with a password are not converted.
+- Recent files stay empty if recently used items are turned off in Windows' Start settings.
+- Unread counts appear only for apps that notify through Windows or write the number in their window title.
+- Files cannot be dropped on the Perch while a full-screen app hides it.
+- While a window running as administrator is in front, only Windows hears the Win key: its menu shows first, and WinPerch opens its own right after.
+- Tray icons of some apps running as administrator may not respond to clicks.

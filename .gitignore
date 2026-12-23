@@ -1,0 +1,7 @@
+/target/
+/releases/
+*.log
+.vscode/
+.idea/
+Thumbs.db
+desktop.ini
