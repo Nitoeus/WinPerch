@@ -1,25 +1,108 @@
 <div align="center">
-  <img src="assets/logo.png" alt="" width="88" height="88" />
+  <img src="assets/logo.png" alt="" width="96" height="96" />
   <h1>WinPerch</h1>
-  <p>A light glass dock, a start menu and the Perch, a panel that opens at the top of the screen, for Windows 11.</p>
+  <p><strong>A calmer, more useful desktop for Windows 11.</strong></p>
+  <p>A glass dock instead of the taskbar, a start menu that finds what you mean,<br />and the Perch: a panel that drops from the top of the screen when you need it.</p>
   <p>
     <a href="https://github.com/Nitoeus/WinPerch/releases/latest"><strong>Download</strong></a> ·
+    <a href="docs/guide.md">Guide</a> ·
     <a href="CHANGELOG.md">Changelog</a> ·
     <a href="LICENSE">GPL-3.0</a>
   </p>
   <p><strong>English</strong> · <a href="README.tr.md">Türkçe</a></p>
-  <img src="docs/images/en.png" alt="WinPerch" width="900" />
 </div>
 
-## Features
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/hero-en-dark.png" />
+    <img src="docs/images/hero-en-light.png" alt="WinPerch: music and quick settings in the Perch, the start menu and the dock" width="1000" />
+  </picture>
+</p>
 
-- **Dock** in place of the Windows taskbar: folders, live window previews, unread counts, sound, network and notification panels, on every display.
-- **Start menu** with folders, recent files and a search that forgives typing mistakes, calculates and converts units.
-- **Perch:** music, search, quick settings, clipboard history, tasks with reminders, calendar and system status, a move of the mouse away.
-- **Tools:** file converter, screenshots with an editor and text recognition, colour picker, sound mixer.
-- **WinPerch apps:** Calc, Paint, Notes, Pictures and Clock.
-- **Themes** in light and dark, or in the colours of your wallpaper. English and Turkish.
-- **Stays out of the way:** silent in full-screen games. If it closes or crashes, the Windows taskbar comes back by itself.
+## What it does
+
+### Dock
+
+Takes the place of the Windows taskbar, on every display. Drag to pin, group apps into folders, and rest the pointer on an app to see its windows live.
+
+Sound, Wi-Fi, notifications and quick settings open right above it: set the volume of each app, switch networks or clear what you have read.
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/dock-en-dark.png" />
+    <img src="docs/images/dock-en-light.png" alt="Sound, network and notification panels above the dock" width="900" />
+  </picture>
+</p>
+
+### Sound bars
+
+Bars above the dock move with whatever is playing. Use your accent colour, a rainbow or plain white and black, and set their height, density and thickness with a live preview.
+
+They are off at first: turn them on in Settings, **Sound bars**. Only what the speakers play is measured, the microphone is not used and nothing is recorded.
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/bars-en-dark.png" />
+    <img src="docs/images/bars-en-light.png" alt="Sound bars above the dock in three looks, and their settings page" width="900" />
+  </picture>
+</p>
+
+### Start menu
+
+Your pinned apps, folders, new programs and recent files on one page. Search forgives typing mistakes, works out `125*8` and converts `100 f c` or `20 usd eur`.
+
+Icon size, menu size, first page and what is shown are up to you. The Win key opens it.
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/start-en-dark.png" />
+    <img src="docs/images/start-en-light.png" alt="All programs and the customise page of the start menu" width="900" />
+  </picture>
+</p>
+
+### Perch
+
+Move the pointer to the top centre of the screen and it opens; move away and it is gone.
+
+- **Music and quick settings** without opening another window
+- **Search** with <kbd>Alt</kbd> + <kbd>Space</kbd>
+- **Clipboard history** with the last 30 texts and pictures
+- **Tasks and calendar:** type "turn off the oven 25 min" and it reminds you
+- **File converter:** drop a picture, video, sound or document and pick a format
+- **Screenshots** with an editor, text recognition and a colour picker
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/perch-en-dark.png" />
+    <img src="docs/images/perch-en-light.png" alt="Search, clipboard, tasks, calendar, file converter and system status in the Perch" width="900" />
+  </picture>
+</p>
+
+### Five small apps
+
+**Calc, Paint, Notes, Pictures and Clock** match the rest of the desktop, open in their own windows and use no memory while closed. Notes can be pinned to the desktop, and the Perch rings your alarms.
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/apps-en-dark.png" />
+    <img src="docs/images/apps-en-light.png" alt="WinPerch Paint, Pictures, Notes, Calc and Clock" width="900" />
+  </picture>
+</p>
+
+### Themes
+
+Every theme has a light and a dark form. Pick one, choose your own accent, or let WinPerch take its colour from your wallpaper.
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/themes-en-dark.png" />
+    <img src="docs/images/themes-en-light.png" alt="Six of the WinPerch themes" width="900" />
+  </picture>
+</p>
+
+### Stays out of the way
+
+It is silent while a full-screen game or video is open, then sums up what you missed in one line. If WinPerch closes or crashes, the Windows taskbar comes back by itself.
 
 Everything is described in the **[guide](docs/guide.md)**.
 
@@ -47,7 +130,12 @@ Move the pointer to the top centre of the screen to open the Perch. Settings are
 
 WinPerch looks for a newer version on GitHub at start and once a day, and only tells you about it. Nothing is downloaded until you press **Update**; the installer is then checked against its SHA-256 sum before it runs. The portable version opens the download page instead.
 
-<p align="center"><img src="docs/images/update-en.png" alt="Update panel" width="900" /></p>
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/update-en-dark.png" />
+    <img src="docs/images/update-en-light.png" alt="Update page" width="560" />
+  </picture>
+</p>
 
 A mark appears on the dock as well, only while there is a newer version.
 

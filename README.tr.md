@@ -1,25 +1,108 @@
 <div align="center">
-  <img src="assets/logo.png" alt="" width="88" height="88" />
+  <img src="assets/logo.png" alt="" width="96" height="96" />
   <h1>WinPerch</h1>
-  <p>Windows 11 için hafif cam dock, başlangıç menüsü ve ekranın üstünde açılan Perch paneli.</p>
+  <p><strong>Windows 11 için daha sakin, daha kullanışlı bir masaüstü.</strong></p>
+  <p>Görev çubuğunun yerine cam bir dock, ne demek istediğinizi anlayan bir başlangıç menüsü<br />ve gerektiğinde ekranın üstünden açılan panel: Perch.</p>
   <p>
     <a href="https://github.com/Nitoeus/WinPerch/releases/latest"><strong>İndir</strong></a> ·
+    <a href="docs/guide.tr.md">Kılavuz</a> ·
     <a href="CHANGELOG.md">Sürüm geçmişi</a> ·
     <a href="LICENSE">GPL-3.0</a>
   </p>
   <p><a href="README.md">English</a> · <strong>Türkçe</strong></p>
-  <img src="docs/images/tr.png" alt="WinPerch" width="900" />
 </div>
 
-## Özellikler
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/hero-tr-dark.png" />
+    <img src="docs/images/hero-tr-light.png" alt="WinPerch: Perch'te müzik ve hızlı ayarlar, başlangıç menüsü ve dock" width="1000" />
+  </picture>
+</p>
 
-- **Dock**, Windows görev çubuğunun yerine: klasörler, canlı pencere önizlemesi, bildirim sayıları; ses, ağ ve bildirim panelleri; her ekranda.
-- **Başlangıç menüsü:** klasörler, son dosyalar; yazım hatasını bağışlayan, hesap yapan ve birim çeviren arama.
-- **Perch:** müzik, arama, hızlı ayarlar, pano geçmişi, hatırlatmalı liste, takvim ve sistem durumu bir fare hareketi uzakta.
-- **Araçlar:** dosya dönüştürücü, düzenleyicili ve yazı tanıyan ekran görüntüsü, renk seçici, ses karıştırıcı.
-- **WinPerch uygulamaları:** Hesap, Paint, Notlar, Resim ve Saat.
-- **Temalar:** açık, koyu ya da duvar kâğıdınızın renginde. Türkçe ve İngilizce.
-- **Ayak altında dolaşmaz:** tam ekran oyunda sessizdir. Kapanır ya da çökerse Windows'un görev çubuğu kendiliğinden geri gelir.
+## Neler yapar
+
+### Dock
+
+Her ekranda Windows görev çubuğunun yerini alır. Sürükleyip sabitleyin, uygulamaları klasörlerde toplayın, imleci bir uygulamanın üstünde bekletip pencerelerini canlı görün.
+
+Ses, Wi-Fi, bildirimler ve hızlı ayarlar hemen üstünde açılır: her uygulamanın sesini ayrı ayarlayın, ağ değiştirin, okuduklarınızı temizleyin.
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/dock-tr-dark.png" />
+    <img src="docs/images/dock-tr-light.png" alt="Dock üzerinde ses, ağ ve bildirim panelleri" width="900" />
+  </picture>
+</p>
+
+### Ses çubukları
+
+Dock'un üstündeki çubuklar çalan sesle birlikte oynar. Vurgu renginizi, gökkuşağını ya da düz siyah-beyazı seçin; yüksekliğini, sıklığını ve kalınlığını canlı önizlemeyle ayarlayın.
+
+Başta kapalıdır, Ayarlar, **Ses çubukları** bölümünden açılır. Yalnızca hoparlörden çalan ses ölçülür; mikrofon kullanılmaz, hiçbir şey kaydedilmez.
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/bars-tr-dark.png" />
+    <img src="docs/images/bars-tr-light.png" alt="Dock üzerinde üç ayrı görünümde ses çubukları ve ayar sayfası" width="900" />
+  </picture>
+</p>
+
+### Başlangıç menüsü
+
+Sabitlenen uygulamalar, klasörler, yeni programlar ve son dosyalar tek sayfada. Arama yazım hatasını bağışlar, `125*8` işlemini hesaplar, `100 f c` ya da `20 usd eur` yazınca çevirir.
+
+Simge ve menü boyutu, ilk sayfa ve nelerin görüneceği size kalmış. Win tuşuyla açılır.
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/start-tr-dark.png" />
+    <img src="docs/images/start-tr-light.png" alt="Başlangıç menüsünün tüm programlar ve özelleştirme sayfaları" width="900" />
+  </picture>
+</p>
+
+### Perch
+
+İmleci ekranın üst ortasına götürün, açılır; uzaklaşın, kaybolur.
+
+- **Müzik ve hızlı ayarlar**, başka pencere açmadan
+- **Arama:** <kbd>Alt</kbd> + <kbd>Boşluk</kbd>
+- **Pano geçmişi:** son 30 metin ve resim
+- **Görevler ve takvim:** "fırını kapat 25 dk" yazın, zamanı gelince hatırlatsın
+- **Dosya dönüştürücü:** resim, video, ses ya da belge bırakın, biçimini seçin
+- **Ekran görüntüsü:** düzenleyici, yazı tanıma ve renk seçiciyle
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/perch-tr-dark.png" />
+    <img src="docs/images/perch-tr-light.png" alt="Perch'te arama, pano, görevler, takvim, dosya dönüştürücü ve sistem durumu" width="900" />
+  </picture>
+</p>
+
+### Beş küçük uygulama
+
+**Hesap, Paint, Notlar, Resim ve Saat** masaüstünün geri kalanıyla aynı görünür, kendi pencerelerinde açılır ve kapalıyken bellek kullanmaz. Notlar masaüstüne sabitlenebilir, alarmları Perch çalar.
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/apps-tr-dark.png" />
+    <img src="docs/images/apps-tr-light.png" alt="WinPerch Paint, Resim, Notlar, Hesap ve Saat" width="900" />
+  </picture>
+</p>
+
+### Temalar
+
+Her temanın açık ve koyu hâli var. Birini seçin, vurgu rengini kendiniz belirleyin ya da rengi duvar kâğıdınızdan alsın.
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/themes-tr-dark.png" />
+    <img src="docs/images/themes-tr-light.png" alt="WinPerch temalarından altısı" width="900" />
+  </picture>
+</p>
+
+### Ayak altında dolaşmaz
+
+Tam ekran oyun ya da video açıkken sessizdir, sonra kaçırdıklarınızı tek satırda özetler. WinPerch kapanır ya da çökerse Windows'un görev çubuğu kendiliğinden geri gelir.
 
 Hepsi **[kılavuzda](docs/guide.tr.md)** anlatılır.
 
@@ -47,7 +130,12 @@ Perch'ü açmak için imleci ekranın üst ortasına götürün. Ayarlar, dişli
 
 WinPerch açılışta ve günde bir kez GitHub'da yeni sürüm olup olmadığına bakar ve yalnızca haber verir. Siz **Güncelle** düğmesine basmadan hiçbir şey indirilmez; kurulum dosyası çalıştırılmadan önce SHA-256 değeriyle doğrulanır. Taşınabilir sürüm bunun yerine indirme sayfasını açar.
 
-<p align="center"><img src="docs/images/update-tr.png" alt="Güncelleme paneli" width="900" /></p>
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/update-tr-dark.png" />
+    <img src="docs/images/update-tr-light.png" alt="Güncelleme sayfası" width="560" />
+  </picture>
+</p>
 
 Yeni sürüm varken dock'ta da bir işaret görünür.
 
