@@ -6,7 +6,7 @@
 use crate::anim::Beat;
 use crate::gfx::Color;
 use crate::glide::{self, Glides};
-use crate::{sys, theme};
+use crate::{size, sys, theme};
 use std::cell::Cell;
 use std::time::Instant;
 
@@ -67,7 +67,7 @@ impl Flow {
         if let Some(old) = self.last.replace(new).filter(|old| changed(old, &new)) {
             // Turning back midway starts from what is on screen.
             let shown = self.turn.map_or(old, |(from, at)| mixed(&from, &old, part(at, TURN)));
-            self.turn = sys::animated().then(|| (shown, Instant::now()));
+            self.turn = (sys::animated() && !size::dyeing()).then(|| (shown, Instant::now()));
         }
         let turn = self.turn.map(|(from, at)| (from, part(at, TURN))).filter(|(_, k)| *k < 1.0);
         let tap = self.tap.map(|at| part(at, FLASH)).filter(|k| *k < 1.0);

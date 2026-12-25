@@ -52,6 +52,10 @@ impl Color {
     pub const fn a(self, a: f32) -> Self {
         Self(self.0, self.1, self.2, self.3 * a)
     }
+    /// 0xRRGGBB, without its transparency.
+    pub fn rgb(self) -> u32 {
+        [self.0, self.1, self.2].iter().fold(0, |v, c| v << 8 | (c.clamp(0.0, 1.0) * 255.0).round() as u32)
+    }
     /// Moves towards the colour `to` by `t` (0..1).
     pub fn mix(self, to: Self, t: f32) -> Self {
         let m = |a: f32, b: f32| a + (b - a) * t;
@@ -446,10 +450,15 @@ impl Gfx {
 
     /// Brush running from the top of `r` to its bottom. Stops: place 0..1 and colour.
     fn gradient(&self, r: Rect, stops: &[(f32, Color)]) -> Result<ID2D1LinearGradientBrush> {
+        self.gradient_to(r, (0.0, r.h), stops)
+    }
+
+    /// Brush running from the top left corner of `r` this much to the right and down.
+    fn gradient_to(&self, r: Rect, (dx, dy): (f32, f32), stops: &[(f32, Color)]) -> Result<ID2D1LinearGradientBrush> {
         let stops: Vec<_> = stops.iter().map(|(position, c)| D2D1_GRADIENT_STOP { position: *position, color: D2D1_COLOR_F { r: c.0, g: c.1, b: c.2, a: c.3 * self.alpha } }).collect();
         unsafe {
             let stops = self.ctx.cast::<ID2D1RenderTarget>()?.CreateGradientStopCollection(&stops, D2D1_GAMMA_2_2, D2D1_EXTEND_MODE_CLAMP)?;
-            let ends = D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES { startPoint: Vector2 { x: r.x, y: r.y }, endPoint: Vector2 { x: r.x, y: r.y + r.h } };
+            let ends = D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES { startPoint: Vector2 { x: r.x, y: r.y }, endPoint: Vector2 { x: r.x + dx, y: r.y + dy } };
             self.ctx.CreateLinearGradientBrush(&ends, None, &stops)
         }
     }
@@ -528,6 +537,14 @@ impl Gfx {
             Ok(())
         };
         let _ = draw();
+    }
+
+    /// Filled with colours following each other from left to right.
+    pub fn across(&self, r: Rect, radius: f32, stops: &[(f32, Color)]) {
+        if let Ok(brush) = self.gradient_to(r, (r.w, 0.0), stops) {
+            let shape = D2D1_ROUNDED_RECT { rect: r.d2d(), radiusX: radius, radiusY: radius };
+            unsafe { self.ctx.FillRoundedRectangle(&shape, &brush) };
+        }
     }
 
     /// Wavy line; flat if `height` is 0.

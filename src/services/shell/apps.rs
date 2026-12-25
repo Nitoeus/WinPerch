@@ -7,6 +7,7 @@ use crate::i18n;
 use crate::own::Own;
 use crate::pins::{Pin, Pins};
 use crate::service::{News, Outbox, spawn};
+use crate::versions;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::Receiver;
@@ -120,6 +121,11 @@ pub fn start(out: Outbox, rx: Receiver<Cmd>) {
         // Stays even when the app closes: the pin's count and list stay visible.
         let mut known: HashMap<String, (Vec<String>, Option<String>)> = HashMap::new();
         loop {
+            let old = pins.clone();
+            follow_updates(&mut pins, versions::moved_to);
+            if pins != old {
+                crate::sys::write_safely(&pins_path(), &pins_text(&pins));
+            }
             let flat = pins.targets();
             links.retain(|(t, _)| flat.contains(t));
             for t in flat.iter().filter(|t| Path::new(t).parent() == Some(&links_dir())) {
@@ -161,6 +167,18 @@ pub fn start(out: Outbox, rx: Receiver<Cmd>) {
             }
         }
     });
+}
+
+/// Pins of programs that an update moved to another folder go on under the new path.
+fn follow_updates(pins: &mut Pins, moved_to: impl Fn(&str) -> Option<String>) {
+    for old in pins.targets() {
+        if let Some(new) = moved_to(&old) {
+            // The same path may be pinned in other letter case.
+            let new = pins.targets().into_iter().find(|p| p.eq_ignore_ascii_case(&new)).unwrap_or(new);
+            pins.replace(&old, &new);
+        }
+    }
+    pins.0.retain(|p| !matches!(p, Pin::Folder { apps, .. } if apps.is_empty()));
 }
 
 fn key(p: &Pin) -> String {
@@ -589,6 +607,24 @@ mod tests {
         assert_eq!(o("D:\\Oyun\\brave.exe", "D:\\Oyun\\brave.exe"), "D:\\Oyun\\brave.exe");
     }
 
+    /// Discord as it is after an update: the pin kept the folder of a version that is gone.
+    #[test]
+    fn an_updated_program_stays_one_icon() {
+        let (old, starter) = ("C:\\Discord\\phoenix-2.0.101989\\Discord.exe", "C:\\Discord\\Discord.exe");
+        let now = Owner { target: "shell:AppsFolder\\com.squirrel.Discord.Discord".into(), exe: "C:\\Discord\\phoenix-2.0.102170\\Discord.exe".into(), id: None };
+        let mut pins = pins_from(&format!("a\n{old}\nb"));
+        assert_ne!(now.under(&pins.targets(), &[]), old);
+        follow_updates(&mut pins, |t| (t == old).then(|| starter.into()));
+        assert_eq!(pins_text(&pins), format!("a\n{starter}\nb"));
+        let running = [(now.under(&pins.targets(), &[]), 7)];
+        let all = arrange(&pins.targets(), &running, &mut Vec::new());
+        assert_eq!((all.len(), &all[1]), (3, &(starter.to_string(), true, vec![7])));
+        // The old one and the new one were both pinned: one stays, and an emptied folder goes.
+        let mut twice = pins_from(&format!("{starter}\nk\tK\t{old}"));
+        follow_updates(&mut twice, |t| (t == old).then(|| starter.to_lowercase()));
+        assert_eq!(pins_text(&twice), starter);
+    }
+
     #[test]
     fn browser_profiles_gather_their_own_windows() {
         let exe = "C:\\Chrome\\chrome.exe";
@@ -732,7 +768,8 @@ mod look_around {
     #[ignore = "reads the real desktop"]
     fn print() {
         unsafe { windows::Win32::System::WinRT::RoInitialize(windows::Win32::System::WinRT::RO_INIT_MULTITHREADED) }.unwrap();
-        let pins = load_pins();
+        let mut pins = load_pins();
+        follow_updates(&mut pins, versions::moved_to);
         println!("sabitler {pins:?}");
         let probe = unsafe { CreateWindowExW(WS_EX_TOOLWINDOW, windows::core::w!("STATIC"), None, WS_POPUP, 0, 0, 10, 10, None, None, None, None) }.unwrap();
         for (o, h) in running(&mut HashMap::new()) {

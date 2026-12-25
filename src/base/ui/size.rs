@@ -3,10 +3,11 @@
 
 use crate::gfx::Color;
 use crate::i18n;
+use crate::options::{self, Opt};
 use crate::sys;
-use crate::{image, window};
+use crate::{hue, image, window};
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
 
 pub const DOCK: usize = 0;
 pub const ICON: usize = 1;
@@ -35,10 +36,12 @@ pub const ACCENTS: [[Color; 2]; 8] = [
 /// What comes after the fixed colours.
 pub const FROM_WINDOWS: usize = ACCENTS.len();
 pub const FROM_PICTURE: usize = ACCENTS.len() + 1;
-pub const ACCENT_COUNT: usize = ACCENTS.len() + 2;
+/// Picked by the user from all colours.
+pub const OWN_ACCENT: usize = ACCENTS.len() + 2;
+pub const ACCENT_COUNT: usize = ACCENTS.len() + 3;
 
-/// Themes: dark and light backgrounds with a matching accent. The first is Windows' own taskbar and menus, the
-/// last one comes from the wallpaper.
+/// Themes: dark and light backgrounds with a matching accent. The first is Windows' own taskbar and menus. After
+/// these come the one from the wallpaper and the user's own.
 const GROUNDS: [([Color; 2], usize); 7] = [
     ([Color::hex(0x202020), Color::hex(0xF3F3F3)], FROM_WINDOWS),
     ([Color::hex(0x000000), Color::hex(0xFFFFFF)], 0),
@@ -51,8 +54,9 @@ const GROUNDS: [([Color; 2], usize); 7] = [
 /// Same colours as Windows.
 pub const LIKE_WINDOWS: usize = 0;
 const SOLID: usize = 1;
-const PICTURE: usize = GROUNDS.len();
-pub const GROUND_COUNT: usize = GROUNDS.len() + 1;
+pub const PICTURE: usize = GROUNDS.len();
+pub const OWN_GROUND: usize = GROUNDS.len() + 1;
+pub const GROUND_COUNT: usize = GROUNDS.len() + 2;
 
 const ACCENT: &str = "accent";
 const GROUND: &str = "theme";
@@ -65,6 +69,98 @@ const NONE: u32 = u32::MAX;
 /// Shades for dark and light backgrounds.
 static WINDOWS: [AtomicU32; 2] = [AtomicU32::new(NONE), AtomicU32::new(NONE)];
 static PICTURE_COLOR: AtomicU32 = AtomicU32::new(NONE);
+
+/// What the user picks a colour of their own for.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Dye {
+    Accent,
+    Ground,
+    /// The sound bars on the dock.
+    Bars,
+}
+
+const DYES: [Dye; 3] = [Dye::Accent, Dye::Ground, Dye::Bars];
+/// As picked, before they are made readable; in the order of `DYES`.
+static OWN: [AtomicU32; DYES.len()] = [const { AtomicU32::new(NONE) }; DYES.len()];
+/// The hand is on the colour picker: windows take the new colour at once instead of flowing to it.
+static DYEING: AtomicBool = AtomicBool::new(false);
+const RECENT: &str = "recent-colours";
+/// Picked colours remembered.
+pub const RECENT_MOST: usize = 9;
+
+impl Dye {
+    fn setting(self) -> &'static str {
+        match self {
+            Dye::Accent => "own-accent",
+            Dye::Ground => "own-theme",
+            Dye::Bars => "own-sound-bars",
+        }
+    }
+
+    /// 0xRRGGBB; None until the first one is picked.
+    pub fn picked(self) -> Option<u32> {
+        Some(OWN[self as usize].load(Relaxed)).filter(|v| *v != NONE)
+    }
+
+    /// Changes only in memory. True if the colour changed.
+    pub fn pick(self, rgb: u32) -> bool {
+        OWN[self as usize].swap(rgb, Relaxed) != rgb
+    }
+
+    /// Puts the user's own colour on; before the first pick it is the one in use, so nothing jumps.
+    pub fn wear(self, light: bool) {
+        if self.picked().is_none() {
+            let back = surface(ground(), light);
+            let now = if self == Dye::Ground { back } else { accent_on(accent(), back, light) };
+            self.pick(now.rgb());
+            self.save();
+        }
+        match self {
+            Dye::Accent => set_accent(OWN_ACCENT),
+            Dye::Ground => set_ground(OWN_GROUND),
+            Dye::Bars => options::set(Opt::WaveColor, options::OWN_BARS),
+        }
+    }
+
+    pub fn save(self) {
+        if let Some(rgb) = self.picked() {
+            sys::set_text(self.setting(), &hue::text(rgb));
+        }
+    }
+}
+
+pub fn dyeing() -> bool {
+    DYEING.load(Relaxed)
+}
+
+pub fn set_dyeing(on: bool) {
+    DYEING.store(on, Relaxed);
+}
+
+/// Colours picked lately, the newest first.
+pub fn recent() -> Vec<u32> {
+    sys::text(RECENT).unwrap_or_default().split(',').filter_map(hue::parse).take(RECENT_MOST).collect()
+}
+
+pub fn remember(rgb: u32) -> Vec<u32> {
+    let all = with_newest(recent(), rgb);
+    sys::set_text(RECENT, &all.iter().map(|c| hue::text(*c)).collect::<Vec<_>>().join(","));
+    all
+}
+
+fn with_newest(mut all: Vec<u32>, rgb: u32) -> Vec<u32> {
+    all.retain(|c| *c != rgb);
+    all.insert(0, rgb);
+    all.truncate(RECENT_MOST);
+    all
+}
+
+/// A background on which every text can be read: the hue stays, only as much black or white is added as needed.
+fn legible(c: Color, light: bool) -> Color {
+    let (text, end, least) = if light { (0x5D5D5D, 0xFFFFFF, 5.6) } else { (0xFFFFFF, 0x000000, 12.0) };
+    let (text, end) = (Color::hex(text), Color::hex(end));
+    (0..=50).map(|i| c.mix(end, i as f32 / 50.0)).find(|c| text.contrast(*c) >= least).unwrap_or(end)
+}
 
 fn pack(c: Option<[f32; 3]>) -> u32 {
     c.map_or(NONE, |c| c.iter().fold(0, |v, c| v << 8 | (c.clamp(0.0, 1.0) * 255.0).round() as u32))
@@ -84,6 +180,9 @@ pub fn ground() -> usize {
 
 /// The theme's background.
 pub fn surface(i: usize, light: bool) -> Color {
+    if let (OWN_GROUND, Some(c)) = (i, kept(&OWN[Dye::Ground as usize])) {
+        return legible(c, light);
+    }
     match (i, kept(&PICTURE_COLOR)) {
         (PICTURE, Some(c)) if light => Color::hex(0xFFFFFF).mix(calm(c, true), 0.13),
         (PICTURE, Some(c)) => {
@@ -114,13 +213,17 @@ pub fn accent_on(i: usize, on: Color, light: bool) -> Color {
         // If it cannot be read, the blue Windows comes with.
         FROM_WINDOWS => kept(&WINDOWS[light as usize]).or(Some(Color::hex(if light { 0x0067C0 } else { 0x4CC2FF }))),
         FROM_PICTURE => kept(&PICTURE_COLOR).map(|c| calm(c, light)),
+        OWN_ACCENT => kept(&OWN[Dye::Accent as usize]),
         _ => None,
     };
     c.unwrap_or(ACCENTS[if i < ACCENTS.len() { i } else { 0 }][light as usize]).readable_on(on, light)
 }
 
-/// The theme's own accent.
+/// The theme's own accent; with a background of the user's own the accent stays as it is.
 pub fn match_of(ground: usize) -> usize {
+    if ground == OWN_GROUND {
+        return accent();
+    }
     GROUNDS.get(ground).map_or(FROM_PICTURE, |g| g.1)
 }
 
@@ -211,6 +314,7 @@ pub fn ground_name(i: usize, light: bool) -> &'static str {
         i18n::t("size.rose"),
         i18n::t("size.violet"),
         i18n::t("size.wallpaper"),
+        i18n::t("size.own"),
     ][i]
 }
 
@@ -226,6 +330,7 @@ pub fn accent_name(i: usize) -> &'static str {
         i18n::t("size.grey"),
         "Windows",
         i18n::t("size.wallpaper"),
+        i18n::t("size.own"),
     ][i]
 }
 
@@ -262,6 +367,9 @@ pub fn slide(i: usize, part: f32) -> bool {
 pub fn load() {
     for (i, (name, low, high)) in ALL.into_iter().enumerate() {
         NOW[i].store(sys::number(name).unwrap_or(FIRST[i]).clamp(low, high), Relaxed);
+    }
+    for d in DYES {
+        OWN[d as usize].store(sys::text(d.setting()).and_then(|t| hue::parse(&t)).unwrap_or(NONE), Relaxed);
     }
     let pick = |name, count| sys::number(name).map(|i| i as usize).filter(|i| *i < count).unwrap_or(0);
     let ground = pick(GROUND, GROUND_COUNT);
@@ -316,6 +424,28 @@ mod tests {
             }
         }
         PICTURE_COLOR.store(NONE, Relaxed);
+    }
+
+    /// The same for what people may pick themselves, with text on it also a little see-through.
+    #[test]
+    fn any_background_of_ones_own_stays_readable() {
+        for v in (0..=0xFF).step_by(51).flat_map(|r| (0..=0xFF).step_by(51).flat_map(move |g| (0..=0xFF).step_by(51).map(move |b| r << 16 | g << 8 | b))) {
+            for light in [false, true] {
+                let on = legible(Color::hex(v), light);
+                let (dim, late) = if light { (Color::hex(0x5D5D5D), Color::hex(0xC42B1C)) } else { (on.mix(Color::hex(0xFFFFFF), 0.77), Color::hex(0xFF99A4)) };
+                assert!(dim.contrast(on) >= 4.5 && late.contrast(on) >= 4.5, "{v:06X} {light}");
+                assert!(Color::hex(v).readable_on(on, light).contrast(on) >= 4.5, "{v:06X} {light}");
+            }
+        }
+        // What is readable already is left as picked.
+        assert_eq!([legible(Color::hex(0x10243A), false), legible(Color::hex(0xE2F0FD), true)], [Color::hex(0x10243A), Color::hex(0xE2F0FD)]);
+    }
+
+    #[test]
+    fn the_newest_colour_comes_first_and_once() {
+        assert_eq!(with_newest(vec![1, 2, 3], 3), [3, 1, 2]);
+        let full = with_newest((0..RECENT_MOST as u32).collect(), 99);
+        assert_eq!((full.len(), full[0], full[1]), (RECENT_MOST, 99, 0));
     }
 
     /// Reads this computer's wallpaper and accent colour.

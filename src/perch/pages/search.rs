@@ -95,13 +95,13 @@ fn results(g: &mut Gfx, s: &Scene) {
     }
     for (i, h) in s.hits.iter().enumerate() {
         let r = row(s.view, i);
-        let picked = i == s.picked;
+        let (picked, over) = (i == s.picked, s.hover == Some(Act::Hit(i)));
         if picked {
             plate::chosen_of(g, t, "hits", r, R_MEDIUM);
         } else {
-            plate::hover(g, t, r, R_MEDIUM, s.hover == Some(Act::Hit(i)));
+            plate::hover_app(g, t, r, R_MEDIUM, over);
         }
-        let icon = Rect::new(r.x + 12.0, r.y + 10.0, 24.0, 24.0);
+        let icon = plate::grown(Rect::new(r.x + 12.0, r.y + 10.0, 24.0, 24.0), over);
         match &h.icon {
             Some(p) => g.image(p, icon, 0.0),
             None => g.icon(if h.kind == Kind::File { '\u{E8A5}' } else { h.kind.glyph() }, icon, 180, if h.kind == Kind::Answer { s.accent() } else { t.dim }),

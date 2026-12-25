@@ -12,6 +12,7 @@ use super::*;
 use crate::dock::bar::DockStyle;
 use crate::perch;
 use crate::options::{self, Opt};
+use crate::size::Dye;
 use crate::sides::{Mode, ScreenInfo};
 use crate::window::{self, WM_SIZES};
 use crate::{defaults, dock, log, sides, size};
@@ -44,6 +45,9 @@ impl Page for Settings {
     fn zones(&self, s: &Scene, z: &mut Vec<(Rect, Act)>) {
         z.extend(layout::nav().items.into_iter().map(|(r, n)| (r, Act::Section(n))));
         z.extend(draw::put_back(s.section).map(|(act, ..)| (layout::head_button(), act)));
+        if let Some(p) = &s.tint {
+            return tint::zones(p, z);
+        }
         match s.section {
             Section::Look => look::zones(s, z),
             Section::Tabs => z.extend(tabs::tab_pages().enumerate().map(|(i, (v, ..))| (tabs::tab_chip(i), Act::Tab(v)))),
@@ -67,11 +71,16 @@ impl Page for Settings {
         app.play_preview();
     }
 
+    fn closed(&self, app: &mut App) {
+        app.leave_tint();
+    }
+
     fn press(&self, app: &mut App, act: Act) -> bool {
         // What to tell the dock and perches: 1 layout, 2 drawing only, 3 options.
         let (mut to_dock, mut to_perches) = (Some(1), Some(3));
         match act {
             Act::Section(n) => {
+                app.leave_tint();
                 (app.scene.section, app.scene.top, app.scene.hover) = (n, 0, None);
                 read_defaults(&mut app.scene);
                 app.play_preview();
@@ -89,6 +98,26 @@ impl Page for Settings {
                 }
                 return true;
             }
+            Act::Pick(p) => {
+                app.pick(p);
+                return true;
+            }
+            // These open the picker, with the colour already on.
+            Act::Accent(size::OWN_ACCENT) => {
+                Dye::Accent.wear(!app.scene.dark);
+                app.open_tint(Dye::Accent);
+                (to_dock, to_perches) = (Some(2), Some(2));
+            }
+            Act::Ground(size::OWN_GROUND) => {
+                Dye::Ground.wear(!app.scene.dark);
+                app.open_tint(Dye::Ground);
+                (to_dock, to_perches) = (Some(2), Some(2));
+            }
+            Act::Set(Opt::WaveColor, options::OWN_BARS) => {
+                Dye::Bars.wear(!app.scene.dark);
+                app.open_tint(Dye::Bars);
+                (to_dock, to_perches) = (Some(2), Some(2));
+            }
             Act::Accent(i) => {
                 size::set_accent(i);
                 (to_dock, to_perches) = (Some(2), Some(2));
@@ -98,6 +127,7 @@ impl Page for Settings {
                 (to_dock, to_perches) = (Some(2), Some(2));
             }
             Act::ResetLook => {
+                app.leave_tint();
                 size::reset();
                 (to_perches, app.hold) = (Some(1), HOLD);
             }
@@ -170,6 +200,9 @@ impl Page for Settings {
         if let Act::Tab(v) = act {
             return tabs::lift(&mut app.scene, v, app.cursor);
         }
+        if let Act::Pick(p) = act {
+            return app.drag_tint(p);
+        }
         let Act::Size(i) = act else { return };
         // The perch takes its own size when released, so it does not grow and run away from under the
         // cursor.
@@ -190,6 +223,9 @@ impl Page for Settings {
             app.dirty = true;
             return;
         }
+        if let Act::Pick(_) = act {
+            return app.drop_tint();
+        }
         let Act::Size(i) = act else { return };
         size::save();
         if i == size::PERCH {
@@ -203,7 +239,12 @@ impl Page for Settings {
 
     fn scroll(&self, app: &mut App, up: bool) -> bool {
         let section = app.scene.section;
-        let last = layout::last_top(section, layout::laid(&app.scene, rows::groups(&app.scene)).high);
+        // The picker fits: the wheel must not change the volume over it either.
+        if app.scene.tint.is_some() {
+            return true;
+        }
+        let high = if section == Section::Look { look::HIGH } else { layout::laid(&app.scene, rows::groups(&app.scene)).high };
+        let last = layout::last_top(section, high);
         if last == 0 {
             return false;
         }

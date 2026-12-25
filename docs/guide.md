@@ -14,7 +14,7 @@
 - **Background apps:** the arrow button shows the tray icons; single, double and right clicks are passed on to the app.
 - **Every display:** each monitor has its own dock. Background apps are on the main display only.
 - **Volume:** the mouse wheel over the dock changes the volume, right click on the speaker mutes, left click opens the sound panel: output device and the volume of each app.
-- **Sound bars:** off at first. When on, bars above the dock move with the sound: bass on the left, treble on the right. Only what the speakers play is measured; the microphone is not used and nothing is recorded. They stop in full-screen games. Their look is chosen in Settings, **Sound bars**, with a live preview.
+- **Sound bars:** off at first. When on, bars above the dock move with the sound: bass in the middle, treble at both ends (or bass on the left). Only what the speakers play is measured; the microphone is not used and nothing is recorded. They stop in full-screen games. Their look is chosen in Settings, **Sound bars**, with a live preview; **Your own** under Colour opens the colour picker.
 - **Quick settings:** Bluetooth, dark mode, microphone and night light. A red dot on the icon means the microphone is off.
 - **Network:** the connection, the Wi-Fi switch and nearby networks. Click a known network to connect; the password of a new one is typed in Windows' own window.
 - **Notifications:** the bell lists Windows notifications. Click opens the app, the cross removes one, **Clear all** removes all.
@@ -124,6 +124,8 @@ Open them from the gear page of the Perch, the tray menu, or by right-clicking a
 **Game mode:** while a full-screen game or video is on the main display, WinPerch shows no popups and does less work. Back on the desktop it sums up what you missed in one line.
 
 **Themes:** Windows (its own colours and accent), black/white, sea, forest, sunset, rose and violet; the **wallpaper** theme takes its colour from your desktop picture. Every theme has a light and a dark form.
+
+**Your own colours:** the last theme (**Your own**) and the last accent open the colour picker. Drag over the area and the hue bar, or type a code such as `#4CC2FF`. Only the shade is adjusted when text would be hard to read. The last nine colours are kept.
 
 ## Known limits
 

@@ -18,10 +18,15 @@ pub fn settings(g: &mut Gfx, s: &Scene) {
 
 fn section(g: &mut Gfx, s: &Scene, t: &Theme) {
     head(g, s, t);
+    if s.section == Section::Wave {
+        wave::draw(g, s, t);
+    }
+    if let Some(p) = &s.tint {
+        return tint::draw(g, s, p);
+    }
     match s.section {
         Section::Look => return look::draw(g, s),
         Section::Tabs => return tabs::tab_grid(g, s, t),
-        Section::Wave => wave::draw(g, s, t),
         _ => {}
     }
     let (view, l) = (view(s.section), laid(s, groups(s)));

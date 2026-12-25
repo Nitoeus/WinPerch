@@ -3,6 +3,7 @@
 use crate::bands::{BANDS, Levels};
 use crate::gfx::{Color, Gfx, Rect};
 use crate::options::{self, Opt};
+use crate::size::Dye;
 use crate::theme::Theme;
 
 /// Room the highest bars need.
@@ -22,6 +23,8 @@ pub enum Paint {
     Rainbow,
     /// White on dark, black on light.
     Plain,
+    /// Picked by the user, shown just as it is: no text has to be read on it.
+    Own,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -43,7 +46,7 @@ impl Look {
             width: WIDTHS[at(Opt::WaveWidth)],
             gap: GAPS[at(Opt::WaveDensity)],
             solid: SOLID[at(Opt::WaveSolid)],
-            paint: [Paint::Accent, Paint::Rainbow, Paint::Plain][at(Opt::WaveColor)],
+            paint: [Paint::Accent, Paint::Rainbow, Paint::Plain, Paint::Own][at(Opt::WaveColor)],
             middle: options::on(Opt::WaveMiddle),
         }
     }
@@ -69,6 +72,7 @@ impl Look {
         match self.paint {
             Paint::Accent => t.accent(),
             Paint::Plain => t.ink,
+            Paint::Own => Dye::Bars.picked().map_or(t.accent(), Color::hex),
             Paint::Rainbow => hue(i as f32 / n as f32, t.light),
         }
     }

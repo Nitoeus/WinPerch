@@ -39,7 +39,7 @@ pub struct Wave {
     look: Look,
     /// The dock bar the bars were made for.
     fitted: Option<(Rect, f32)>,
-    /// Accent and text colour they were painted for.
+    /// Their colour and that of text they were painted for.
     painted: Option<(Color, Color)>,
     still: bool,
 }
@@ -79,7 +79,7 @@ impl Wave {
             (self.fitted, self.look, self.painted, self.still) = (Some((bar, radius)), look, None, true);
             let _ = s.build(&look, &look.places(bar, radius), self.scale);
         }
-        let colors = (t.accent(), t.ink);
+        let colors = (look.color(t, 0, 1), t.ink);
         if self.painted != Some(colors) {
             self.painted = Some(colors);
             let _ = s.paint(&look, t);
@@ -183,7 +183,7 @@ mod tests {
         let mut w = Wave::new();
         w.place(HWND::default(), 0, 200, 900, 1.5);
         let s = w.stage.as_mut().unwrap();
-        for paint in [Paint::Rainbow, Paint::Plain, Paint::Accent] {
+        for paint in [Paint::Rainbow, Paint::Plain, Paint::Own, Paint::Accent] {
             let look = Look { paint, ..Look::now() };
             s.build(&look, &look.places(bar, 14.0), 1.5).unwrap();
             s.paint(&look, &t).unwrap();

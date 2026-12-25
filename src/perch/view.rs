@@ -155,6 +155,8 @@ pub enum Act {
     /// Theme: its index in `size`.
     Ground(usize),
     Accent(usize),
+    /// Colour picker.
+    Pick(pages::Pick),
     ResetLook,
     /// Mixer: output device, app volume and mute.
     Device(usize),
@@ -186,7 +188,7 @@ pub enum Act {
 impl Act {
     /// Is it a slider that is pressed and dragged?
     pub fn drags(self) -> bool {
-        matches!(self, Act::Tab(_) | Act::Volume | Act::Brightness | Act::Seek | Act::Size(_) | Act::AppVolume(_))
+        matches!(self, Act::Pick(p) if p.drags()) || matches!(self, Act::Tab(_) | Act::Volume | Act::Brightness | Act::Seek | Act::Size(_) | Act::AppVolume(_))
     }
 }
 
@@ -259,6 +261,8 @@ pub struct Scene {
     pub section: Section,
     /// Tab box held down in settings.
     pub lift: Option<Lift>,
+    /// The colour picker, open over the look section.
+    pub tint: Option<pages::Tint>,
     /// Silence in full screen and a summary on return.
     pub game_mode: bool,
     pub job: Job,
@@ -287,6 +291,11 @@ pub struct Scene {
 }
 
 impl Scene {
+    /// The keyboard writes here now.
+    pub fn typing(&self) -> bool {
+        self.view.types() || self.tint.as_ref().is_some_and(|p| p.typing)
+    }
+
     pub fn rows(&self) -> usize {
         pages::of(self.view).and_then(|p| p.rows(self)).unwrap_or(0)
     }
@@ -701,7 +710,7 @@ pub(super) mod tests {
             ],
             own_windows: false,
             dock_style: crate::dock::bar::DockStyle::Floating,
-            tucks: false, section: Section::Look, lift: None, game_mode: true, job: Job::Empty, over: None, month: 20_803, day: 20_803, shot: None, shot_key: true, color_key: true, ringing: None, song_at: 0.0, song: crate::dock::wave::look::song(0.04), defaults: ["Şu an: Fotoğraflar", "9 türün 2 tanesi", "Seçili uygulama yok", "Varsayılan"].map(String::from).into(),
+            tucks: false, section: Section::Look, lift: None, tint: None, game_mode: true, job: Job::Empty, over: None, month: 20_803, day: 20_803, shot: None, shot_key: true, color_key: true, ringing: None, song_at: 0.0, song: crate::dock::wave::look::song(0.04), defaults: ["Şu an: Fotoğraflar", "9 türün 2 tanesi", "Seçili uygulama yok", "Varsayılan"].map(String::from).into(),
             clips: (0..9).map(|i| crate::clips::tests::note(&format!("kopya {i}"))).collect(),
             tasks: (0..9).map(|i| tasks::parse(&format!("task {i}"), 0)).collect(),
             notes: Default::default(),
@@ -745,6 +754,24 @@ pub(super) mod tests {
     }
 
     #[test]
+    fn the_colour_picker_fits_and_nothing_overlaps() {
+        let mut s = scene(View::Settings);
+        let sides = [(Section::Look, size::Dye::Accent), (Section::Wave, size::Dye::Bars)];
+        let z = sides.map(|(section, dye)| {
+            (s.section, s.tint) = (section, Some(pages::sample_tint(dye, 0x4CC2FF)));
+            zones(&s)
+        });
+        let area = hot(&s);
+        assert!(z.iter().all(|z| z.iter().any(|(_, a)| matches!(a, Act::Pick(_))) && !z.iter().any(|(_, a)| matches!(a, Act::Ground(_) | Act::Set(..)))));
+        for (z, i, (r, a)) in z.iter().flat_map(|z| z.iter().enumerate().map(move |(i, one)| (z, i, one))) {
+            assert!(area.has(r.x, r.y) && area.has(r.x + r.w - 1.0, r.y + r.h - 1.0), "{a:?}");
+            for (q, b) in &z[i + 1..] {
+                assert!(r.x + r.w <= q.x + 0.1 || q.x + q.w <= r.x + 0.1 || r.y + r.h <= q.y + 0.1 || q.y + q.h <= r.y + 0.1, "{a:?} {b:?}");
+            }
+        }
+    }
+
+    #[test]
     fn every_settings_section_fits_and_nothing_overlaps() {
         for section in pages::SECTIONS {
             for (dock, screens) in [(true, 2), (false, 2), (true, 6)] {
@@ -770,6 +797,8 @@ pub(super) mod tests {
     #[test]
     #[ignore = "writes images into target/screens"]
     fn screens() {
+        // Icons of programs are read through COM.
+        let _ = unsafe { windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_APARTMENTTHREADED) };
         use crate::image::Pixels;
         const VIEWS: [(&str, View, bool); 19] = [("apps", View::Apps, false), ("apps-empty", View::Apps, true), ("search-sum", View::Search, false), ("timer", View::Timer, false), ("stats", View::Stats, false), ("settings", View::Settings, true), ("mixer", View::Mixer, true), ("rest", View::Rest, true), ("clock", View::Rest, false), ("slim", View::Slim, true), ("volume", View::Popup, false), ("track", View::Popup, true), ("home", View::Home, true), ("home-empty", View::Home, false), ("search", View::Search, true), ("controls", View::Controls, true), ("clipboard", View::Clips, true), ("tasks", View::Tasks, false), ("tasks-empty", View::Tasks, true)];
         let art = |a: [f32; 3], b: [f32; 3]| {
@@ -912,7 +941,7 @@ pub(super) mod tests {
                 g.shadow(&cast(&shape(&s)));
                 draw(g, &s, &shape(&s), 1.0);
             });
-            all.into_iter().zip([1, 0, 1, 0]).for_each(|(o, v)| wear(o, v));
+            all.into_iter().zip([1, 0, 1, 1]).for_each(|(o, v)| wear(o, v));
         }
         {
             let mut s = scene(View::Settings);
@@ -934,7 +963,41 @@ pub(super) mod tests {
                 draw(g, &s, &shape(&s), 1.0);
             });
         }
+        // The colour picker, with a colour that is not readable as it is.
+        size::wear(size::OWN_GROUND, size::OWN_ACCENT);
+        for (name, dye, ground, accent) in [("accent", size::Dye::Accent, 0x10243A, 0xE0457B), ("ground", size::Dye::Ground, 0x6A2FB8, 0xFFC61A)] {
+            size::Dye::Ground.pick(ground);
+            size::Dye::Accent.pick(accent);
+            for dark in [true, false] {
+                let mut s = scene(View::Settings);
+                (s.dark, s.tint) = (dark, Some(pages::sample_tint(dye, if name == "accent" { accent } else { ground })));
+                for (kind, tint) in [("tint", s.tint.take()), ("own", None)] {
+                    s.tint = tint;
+                    s.top = 99;
+                    snapshot(&format!("{kind}-{name}{}", if dark { "" } else { "-light" }), CANVAS_W, CANVAS_H, |g| {
+                        g.shadow(&cast(&shape(&s)));
+                        draw(g, &s, &shape(&s), 1.0);
+                    });
+                }
+            }
+        }
+        // The same for the sound bars, below their preview.
         size::wear(0, 0);
+        size::Dye::Bars.pick(0xFF6A3D);
+        crate::options::wear(crate::options::Opt::Wave, 1);
+        crate::options::wear(crate::options::Opt::WaveColor, crate::options::OWN_BARS);
+        for dark in [true, false] {
+            for tint in [Some(pages::sample_tint(size::Dye::Bars, 0xFF6A3D)), None] {
+                let mut s = scene(View::Settings);
+                let name = if tint.is_some() { "tint-bars" } else { "own-bars" };
+                (s.dark, s.section, s.top, s.song, s.tint) = (dark, Section::Wave, 99, crate::dock::wave::look::song(1.04), tint);
+                snapshot(&format!("{name}{}", if dark { "" } else { "-light" }), CANVAS_W, CANVAS_H, |g| {
+                    g.shadow(&cast(&shape(&s)));
+                    draw(g, &s, &shape(&s), 1.0);
+                });
+            }
+        }
+        crate::options::wear(crate::options::Opt::WaveColor, 0);
     }
 
     #[test]

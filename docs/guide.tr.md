@@ -14,7 +14,7 @@
 - **Arka plan uygulamaları:** Ok düğmesi tepsi simgelerini gösterir; tek, çift ve sağ tık uygulamaya iletilir.
 - **Her ekran:** Her monitörün kendi dock'u vardır. Arka plan uygulamaları yalnız ana ekrandadır.
 - **Ses:** Dock üstünde fare tekerleği sesi değiştirir, hoparlöre sağ tık sessize alır, sol tık ses panelini açar: çıkış aygıtı (açılır liste) ve uygulamaların sesi.
-- **Ses çubukları:** Kapalı gelir; açılınca ses çalarken dock'un üstünde sese göre oynar: solda baslar, sağda tizler. Yalnızca hoparlörden çalanı ölçer, mikrofonu dinlemez, kayıt tutmaz; tam ekran oyunda durur. Ayarlar, **Ses çubukları** bölümünden açılır; yüksekliği, sıklığı, kalınlığı, hareketi, rengi, saydamlığı ve basların yeri önizlemeye bakarak seçilir. Dock'un boş yerine sağ tık da bu bölümü açar.
+- **Ses çubukları:** Kapalı gelir; açılınca ses çalarken dock'un üstünde sese göre oynar: ortada baslar, iki uçta tizler (istenirse baslar solda). Yalnızca hoparlörden çalanı ölçer, mikrofonu dinlemez, kayıt tutmaz; tam ekran oyunda durur. Ayarlar, **Ses çubukları** bölümünden açılır; yüksekliği, sıklığı, kalınlığı, hareketi, rengi, saydamlığı ve basların yeri önizlemeye bakarak seçilir; Renk satırındaki **Özel** renk seçiciyi açar. Dock'un boş yerine sağ tık da bu bölümü açar.
 - **Hızlı ayarlar:** Bluetooth, koyu tema, mikrofon ve gece ışığı düğmeleri. Mikrofon kapalıyken simgesinde kırmızı nokta durur. Pil simgesi de bunu açar; dock'taki düğmesi Ayarlar, Dock bölümünden kapatılır.
 - **Ağ:** Ağ simgesi bağlantıyı, Wi-Fi anahtarını ve yakındaki Wi-Fi ağlarını açar. Kayıtlı ağa tıklayınca bağlanır; yeni ağın parolası Windows'un kendi penceresinde yazılır.
 - **Bildirimler:** Zil, Windows'un bildirimlerini listeler. Tıklayınca uygulaması açılır, çarpı siler, **Temizle** hepsini siler.
@@ -108,6 +108,9 @@ bildirimlerin sayısını ve biten dönüştürmeleri tek satırda söyler. Ayar
 Windows (kendi renkleri ve vurgusuyla, açık ya da koyu), siyah/beyaz, deniz, orman, gün batımı, gül ve menekşe hazır gelir; **Duvar kâğıdı** teması rengini masaüstü
 resminden alır ve onunla değişir. Vurgu rengi ayrıca seçilebilir: sekiz renk, Windows'un kendi rengi ya da duvar kâğıdınınki.
 Her temanın açık ve koyu hali vardır.
+
+**Kendi renkleriniz:** son tema (**Özel**) ve son vurgu rengi, renk seçiciyi açar. Renk alanında ve altındaki şeritte sürükleyin ya da `#4CC2FF` gibi bir kod yazın.
+Yazılar zor okunacaksa rengin yalnızca tonu ayarlanır. Son dokuz renk saklanır.
 
 ## Dosya dönüştürücü
 

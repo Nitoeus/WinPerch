@@ -18,3 +18,4 @@ pub mod tasks;
 pub mod tray;
 pub mod typo;
 pub mod units;
+pub mod versions;

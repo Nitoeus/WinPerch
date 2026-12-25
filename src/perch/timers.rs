@@ -32,7 +32,7 @@ impl App {
             }
             T_CLOSE if self.hold > 0 => self.hold = if self.cursor_inside() { 0 } else { self.hold - 1 },
             T_CLOSE => {
-                self.outside = if (if self.scene.view.types() { unsafe { GetForegroundWindow() == self.hwnd } } else { self.cursor_inside() || self.drag.is_some() }) || self.pinned { 0 } else { self.outside + 1 };
+                self.outside = if (if self.scene.typing() { unsafe { GetForegroundWindow() == self.hwnd } } else { self.cursor_inside() || self.drag.is_some() }) || self.pinned { 0 } else { self.outside + 1 };
                 // Even if focus could not be taken, the typing view does not stay stuck open.
                 if self.outside >= if self.scene.view.types() { 6 } else { 2 } {
                     self.close(false);

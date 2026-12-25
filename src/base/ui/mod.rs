@@ -8,6 +8,7 @@ pub mod focus;
 pub mod gfx;
 pub mod glass;
 pub mod glide;
+pub mod hue;
 pub mod image;
 pub mod input;
 pub mod measure;

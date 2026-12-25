@@ -167,6 +167,16 @@ mod tests {
             let dim = back.mix(t.dim, t.dim.3);
             assert!(t.ink.contrast(back) >= 4.5 && dim.contrast(back) >= 4.5, "{ground} {dark} {:.2} {:.2}", t.ink.contrast(back), dim.contrast(back));
         }
+        // Whatever background people pick themselves.
+        for own in [0x000000, 0xFFFFFF, 0x0000FF, 0x00FF00, 0xFF0000, 0xFFFF00, 0x00FFFF, 0xFF00FF, 0x808080] {
+            size::wear(size::OWN_GROUND, 0);
+            size::Dye::Ground.pick(own);
+            for dark in [true, false] {
+                let t = crate::theme::theme(dark);
+                let back = hazy_ground(&t);
+                assert!(t.ink.contrast(back) >= 4.5 && back.mix(t.dim, t.dim.3).contrast(back) >= 4.5, "{own:06X} {dark}");
+            }
+        }
         size::wear(0, 0);
     }
 }

@@ -42,9 +42,11 @@ impl Page for Apps {
         for (i, o) in own::ALL.into_iter().enumerate() {
             let r = tile(i);
             card(g, t, r, R_MEDIUM);
-            plate::hover(g, t, r, R_MEDIUM, s.hover == Some(Act::Own(o)));
+            let over = s.hover == Some(Act::Own(o));
+            plate::hover_app(g, t, r, R_MEDIUM, over);
             if let Some(Some(icon)) = s.own_icons.get(i) {
-                g.image(icon, Rect::new((r.x + (r.w - ICON) / 2.0).round(), r.y + 11.0, ICON, ICON), 0.0);
+                let at = Rect::new((r.x + (r.w - ICON) / 2.0).round(), r.y + 11.0, ICON, ICON);
+                g.image(icon, plate::grown(at, over), 0.0);
             }
             g.text(o.name(), Rect::new(r.x + 4.0, r.y + 57.0, r.w - 8.0, 20.0), TINY.align(Align::Center), t.ink);
         }

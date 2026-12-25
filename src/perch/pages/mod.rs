@@ -19,6 +19,7 @@ mod shot;
 mod stats;
 mod tasks;
 mod timer;
+mod tint;
 mod update;
 mod wave;
 
@@ -37,6 +38,9 @@ pub use notes::SHOWN as NOTES_SHOWN;
 pub use settings::SECTIONS;
 pub use settings::GAME_OFF;
 pub use timer::tick_timer as timer_tick;
+pub use tint::{Pick, Tint};
+#[cfg(test)]
+pub use tint::sample as sample_tint;
 
 /// All pages, in the default tab order.
 pub static ALL: &[&dyn Page] = &[

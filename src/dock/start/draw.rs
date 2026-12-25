@@ -136,9 +136,11 @@ impl Menu {
             if picked {
                 plate::chosen(g, t, plate, R_MEDIUM);
             } else {
-                plate::hover(g, t, plate, R_MEDIUM, over);
+                plate::hover_app(g, t, plate, R_MEDIUM, over);
             }
         }
+        // The one the keyboard is on answers like the one under the mouse.
+        let near = over || self.picked == Some(part);
         match part {
             Part::Choice(row, to) => {
                 let here = self.look.picks[row] == to;
@@ -203,7 +205,8 @@ impl Menu {
                     }
                 }
                 let side = self.look.side();
-                self.icon(g, t, Rect::new(r.x + (r.w - side) / 2.0, r.y + if self.look.names() { 12.0 } else { 14.0 }, side, side), part);
+                let at = Rect::new(r.x + (r.w - side) / 2.0, r.y + if self.look.names() { 12.0 } else { 14.0 }, side, side);
+                self.icon(g, t, plate::grown(at, near), part);
                 let name = match self.pins.0.get(i) {
                     Some(Pin::Folder { name, .. }) if matches!(part, Part::Pin(_)) => name.as_str(),
                     _ => self.hit(part).map_or("", |h| &h.name),
@@ -219,7 +222,8 @@ impl Menu {
             _ => {
                 let Some(h) = self.hit(part) else { return };
                 let side = self.look.small_side();
-                self.icon(g, t, Rect::new(r.x + 10.0, r.y + (r.h - side) / 2.0, side, side), part);
+                let at = Rect::new(r.x + 10.0, r.y + (r.h - side) / 2.0, side, side);
+                self.icon(g, t, plate::grown(at, near), part);
                 let (x, middle) = (r.x + side + 20.0, r.y + r.h / 2.0);
                 let detail = match part {
                     Part::Fresh(i) => crate::notes::ago(self.all.fresh[i].1, sys::now()),

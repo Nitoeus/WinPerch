@@ -199,7 +199,7 @@ fn wave_groups() -> Vec<Group> {
         group(
             i18n::t("perch.pages.settings.colour_and_motion"),
             vec![
-                pick(i18n::t("perch.pages.wave.colour"), "", Opt::WaveColor, &[i18n::t("perch.pages.wave.accent"), i18n::t("perch.pages.wave.rainbow"), i18n::t("perch.pages.wave.plain")]),
+                pick(i18n::t("perch.pages.wave.colour"), "", Opt::WaveColor, &[i18n::t("perch.pages.wave.accent"), i18n::t("perch.pages.wave.rainbow"), i18n::t("perch.pages.wave.plain"), i18n::t("size.own")]),
                 pick(i18n::t("perch.pages.wave.solidity"), "", Opt::WaveSolid, &[i18n::t("perch.pages.wave.faint"), "Normal", i18n::t("perch.pages.wave.solid")]),
                 pick(i18n::t("perch.pages.wave.pace"), "", Opt::WavePace, &[i18n::t("perch.pages.wave.soft"), "Normal", i18n::t("perch.pages.settings.fast")]),
             ],

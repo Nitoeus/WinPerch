@@ -32,6 +32,9 @@ impl App {
     }
 
     pub(super) fn press(&mut self, act: Act, x: f32) {
+        if act != Act::Pick(pages::Pick::Hex) {
+            self.end_hex();
+        }
         if act.drags() {
             self.drag = Some(act);
             unsafe { SetCapture(self.hwnd) };
@@ -64,6 +67,9 @@ impl App {
 
     pub(super) fn on_key(&mut self, key: VIRTUAL_KEY) {
         let ctrl = unsafe { GetKeyState(VK_CONTROL.0 as i32) } < 0;
+        if self.hex_key(key, ctrl) {
+            return;
+        }
         let n = self.scene.hits.len();
         match key {
             VK_ESCAPE => self.close(true),
@@ -95,6 +101,9 @@ impl App {
     }
 
     pub(super) fn on_char(&mut self, unit: u32) {
+        if self.hex_char(unit) {
+            return;
+        }
         const CTRL_BACKSPACE: char = '\u{7f}';
         match char::from_u32(unit) {
             Some('\u{8}') => drop(self.scene.query.erase()),

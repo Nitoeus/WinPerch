@@ -36,7 +36,7 @@ Sound, Wi-Fi, notifications and quick settings open right above it: set the volu
 
 ### Sound bars
 
-Bars above the dock move with whatever is playing. Use your accent colour, a rainbow or plain white and black, and set their height, density and thickness with a live preview.
+Bars above the dock move with whatever is playing. Use your accent colour, a rainbow, plain white and black or any colour you pick, and set their height, density and thickness with a live preview.
 
 They are off at first: turn them on in Settings, **Sound bars**. Only what the speakers play is measured, the microphone is not used and nothing is recorded.
 
@@ -91,7 +91,7 @@ Move the pointer to the top centre of the screen and it opens; move away and it 
 
 ### Themes
 
-Every theme has a light and a dark form. Pick one, choose your own accent, or let WinPerch take its colour from your wallpaper.
+Every theme has a light and a dark form. Pick one, mix your own accent and background with the colour picker, or let WinPerch take its colour from your wallpaper.
 
 <p align="center">
   <picture>

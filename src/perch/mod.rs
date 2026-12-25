@@ -266,6 +266,7 @@ impl App {
             tucks: false,
             section: Section::Look,
             lift: None,
+            tint: None,
             game_mode: true,
             job: Job::Empty,
             over: None,
@@ -915,9 +916,10 @@ impl Program for App {
                 }
                 let _ = self.audio_tx.send(audio::Cmd::Step(notches * VOLUME_STEP));
             }
-            WM_KEYDOWN if self.scene.view.types() => self.on_key(VIRTUAL_KEY(wp.0 as u16)),
-            WM_CHAR if self.scene.view.types() => self.on_char(wp.0 as u32),
+            WM_KEYDOWN if self.scene.typing() => self.on_key(VIRTUAL_KEY(wp.0 as u16)),
+            WM_CHAR if self.scene.typing() => self.on_char(wp.0 as u32),
             WM_ACTIVATE if wp.0 & 0xffff == WA_INACTIVE as usize && self.scene.view.types() && !self.pinned => self.close(false),
+            WM_ACTIVATE if wp.0 & 0xffff == WA_INACTIVE as usize && self.scene.typing() && !self.pinned => self.end_hex(),
             WM_CLIPBOARDUPDATE => drop(self.clip_tx.send(clips::Cmd::Read)),
             WM_HOTKEY => match wp.0 as i32 {
                 K_SEARCH if self.scene.view == View::Search => self.close(true),

@@ -39,7 +39,7 @@ pub enum Opt {
     Quick,
     /// Bars on the dock that move with the sound.
     Wave,
-    /// Their height, width, density, pace, colour (accent, rainbow, plain), solidity and whether deep notes stand in
+    /// Their height, width, density, pace, colour (accent, rainbow, plain, own), solidity and whether deep notes stand in
     /// the middle.
     WaveHeight,
     WaveWidth,
@@ -59,6 +59,9 @@ pub enum Opt {
     /// Interface language: Windows', English, Turkish (see `i18n`).
     Language,
 }
+
+/// State of `Opt::WaveColor` with a colour the user picked.
+pub const OWN_BARS: u32 = 3;
 
 /// (option, name in the settings file, how many states, first state)
 const ALL: [(Opt, &str, u32, u32); 33] = [
@@ -87,9 +90,9 @@ const ALL: [(Opt, &str, u32, u32); 33] = [
     (Opt::WaveWidth, "sound-bars-width", 3, 1),
     (Opt::WaveDensity, "sound-bars-density", 3, 1),
     (Opt::WavePace, "sound-bars-pace", 3, 1),
-    (Opt::WaveColor, "sound-bars-colour", 3, 0),
+    (Opt::WaveColor, "sound-bars-colour", 4, 0),
     (Opt::WaveSolid, "sound-bars-solid", 3, 1),
-    (Opt::WaveMiddle, "sound-bars-middle", 2, 0),
+    (Opt::WaveMiddle, "sound-bars-middle", 2, 1),
     (Opt::WinKey, "win-key", 2, 1),
     (Opt::Clock12, "clock-12", 2, 0),
     (Opt::Rates, "exchange-rates", 2, 1),

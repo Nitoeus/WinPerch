@@ -3,6 +3,7 @@
 use crate::flow::blend;
 use crate::glide::{self, CROSS, HOVER_IN, HOVER_OUT, spot};
 use crate::gfx::{Align, Color, Gfx, Rect};
+use crate::options::{self, Opt};
 use crate::measure::{R_MEDIUM, R_SMALL, SMALL, TINY};
 use crate::theme::Theme;
 
@@ -45,6 +46,22 @@ pub fn hover(g: &Gfx, t: &Theme, r: Rect, radius: f32, over: bool) {
         let c = t.hover();
         g.fill(r, radius, c.a(c.3 * k));
     }
+}
+
+/// Ground of a program: brighter than `hover`, since its icon has no ground of its own.
+pub fn hover_app(g: &Gfx, t: &Theme, r: Rect, radius: f32, over: bool) {
+    let k = glide::on(("hover", spot(r)), over, if over { HOVER_IN } else { HOVER_OUT });
+    if k > 0.0 {
+        let c = t.hover();
+        g.fill(r, radius, c.a((1.7 * k).min(1.0 / c.3)));
+    }
+}
+
+/// Place of a program's icon, a little larger while the mouse is `over` it. Follows the icon growth of the dock.
+pub fn grown(r: Rect, over: bool) -> Rect {
+    let most = [0.0, 0.12, 0.2][options::get(Opt::Growth).min(2) as usize];
+    let k = glide::on(("grown", spot(r)), over, if over { HOVER_IN } else { HOVER_OUT });
+    r.inset(-r.w * most * k / 2.0)
 }
 
 /// One of the options that stand side by side.

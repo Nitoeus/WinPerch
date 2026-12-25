@@ -36,7 +36,7 @@ Ses, Wi-Fi, bildirimler ve hızlı ayarlar hemen üstünde açılır: her uygula
 
 ### Ses çubukları
 
-Dock'un üstündeki çubuklar çalan sesle birlikte oynar. Vurgu renginizi, gökkuşağını ya da düz siyah-beyazı seçin; yüksekliğini, sıklığını ve kalınlığını canlı önizlemeyle ayarlayın.
+Dock'un üstündeki çubuklar çalan sesle birlikte oynar. Vurgu renginizi, gökkuşağını, düz siyah-beyazı ya da istediğiniz bir rengi seçin; yüksekliğini, sıklığını ve kalınlığını canlı önizlemeyle ayarlayın.
 
 Başta kapalıdır, Ayarlar, **Ses çubukları** bölümünden açılır. Yalnızca hoparlörden çalan ses ölçülür; mikrofon kullanılmaz, hiçbir şey kaydedilmez.
 
@@ -91,7 +91,7 @@ Simge ve menü boyutu, ilk sayfa ve nelerin görüneceği size kalmış. Win tu�
 
 ### Temalar
 
-Her temanın açık ve koyu hâli var. Birini seçin, vurgu rengini kendiniz belirleyin ya da rengi duvar kâğıdınızdan alsın.
+Her temanın açık ve koyu hâli var. Birini seçin, vurguyu ve arka planı renk seçiciyle kendiniz belirleyin ya da rengi duvar kâğıdınızdan alsın.
 
 <p align="center">
   <picture>

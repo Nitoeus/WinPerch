@@ -99,6 +99,18 @@ impl Pins {
         }
     }
 
+    /// Another target takes the place of this one. If it is already here, only the old one goes.
+    pub fn replace(&mut self, old: &str, new: &str) {
+        if self.has(new) {
+            return self.remove(old);
+        }
+        let all = self.0.iter_mut().flat_map(|p| match p {
+            Pin::App(t) => std::slice::from_mut(t),
+            Pin::Folder { apps, .. } => &mut apps[..],
+        });
+        all.filter(|t| *t == old).for_each(|t| *t = new.into());
+    }
+
     pub fn new_folder(&mut self) -> usize {
         self.0.push(Pin::Folder { name: i18n::t("shell.pins.new_folder").into(), apps: Vec::new() });
         self.0.len() - 1
@@ -245,6 +257,18 @@ mod tests {
         assert_eq!(p.0[1], Pin::App("a".into()));
         p.ungroup(0);
         assert_eq!(p, pins(&["c", "b", "a"]));
+    }
+
+    #[test]
+    fn a_replaced_program_keeps_its_place() {
+        let mut p = pins(&["a", "b"]);
+        p.0.push(folder("k", &["c", "d"]));
+        p.replace("a", "x");
+        p.replace("c", "y");
+        assert_eq!(p.0, [Pin::App("x".into()), Pin::App("b".into()), folder("k", &["y", "d"])]);
+        // Never the same program twice.
+        p.replace("y", "b");
+        assert_eq!(p.0, [Pin::App("x".into()), Pin::App("b".into()), folder("k", &["d"])]);
     }
 
     #[test]
