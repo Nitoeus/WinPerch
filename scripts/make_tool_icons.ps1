@@ -43,7 +43,7 @@ function Save-Ico([Drawing.Bitmap]$from, [string]$path) {
     $w.Close()
 }
 
-function Save-Icon([string]$name, [string]$top, [string]$bottom, [scriptblock]$draw) {
+function Save-Icon([string]$name, [string]$top, [string]$bottom, [scriptblock]$draw, [switch]$PngOnly) {
     $b = New-Object Drawing.Bitmap $big, $big
     $g = [Drawing.Graphics]::FromImage($b)
     $g.SmoothingMode = "AntiAlias"
@@ -57,7 +57,7 @@ function Save-Icon([string]$name, [string]$top, [string]$bottom, [scriptblock]$d
     $s.PixelOffsetMode = "HighQuality"
     $s.DrawImage($b, 0, 0, 256, 256)
     $small.Save((Join-Path $out $name), [Drawing.Imaging.ImageFormat]::Png)
-    Save-Ico $b ([IO.Path]::ChangeExtension((Join-Path $out $name), "ico"))
+    if (-not $PngOnly) { Save-Ico $b ([IO.Path]::ChangeExtension((Join-Path $out $name), "ico")) }
     $g.Dispose(); $s.Dispose(); $b.Dispose(); $small.Dispose()
 }
 
@@ -125,4 +125,21 @@ Save-Icon "clock.png" "#6E63F2" "#3A2FA8" {
     $g.DrawLine($pen, 512, 512, 512, 350)
     $g.DrawLine($pen, 512, 512, 626, 578)
     $g.FillEllipse((New-Solid "#FF7A59"), 476, 476, 72, 72)
+}
+
+# Opens no files, so the exe needs no icon for it.
+Save-Icon "snip.png" "#3CCB8F" "#0E7F78" -PngOnly {
+    param($g)
+    # The corners of a selection around what was caught.
+    $pen = New-Object Drawing.Pen ([Drawing.Color]::White), 60
+    $pen.StartCap = "Round"; $pen.EndCap = "Round"; $pen.LineJoin = "Round"
+    foreach ($a in 0, 90, 180, 270) {
+        $state = $g.Save()
+        $g.TranslateTransform(512, 512); $g.RotateTransform($a)
+        $g.DrawLines($pen, [Drawing.Point[]]@((New-Object Drawing.Point -262, -120), (New-Object Drawing.Point -262, -262), (New-Object Drawing.Point -120, -262)))
+        $g.Restore($state)
+    }
+    $g.FillPath((New-Solid "#FFFFFF"), (New-Rounded 372 402 280 220 56))
+    $g.FillEllipse((New-Solid "#0E7F78"), 442, 442, 140, 140)
+    $g.FillEllipse((New-Solid "#FFC861"), 476, 476, 72, 72)
 }

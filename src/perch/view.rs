@@ -364,6 +364,7 @@ pub struct Lift {
     pub moved: bool,
 }
 
+#[derive(Clone, Copy)]
 pub struct Shape {
     pub w: f32,
     pub h: f32,
@@ -408,6 +409,13 @@ pub fn body_y(v: View) -> f32 {
 pub fn hot(s: &Scene) -> Rect {
     let k = shape(s);
     Rect::new((CANVAS_W - k.w) / 2.0, 0.0, k.w, (k.y + k.h).max(1.0))
+}
+
+/// Area covering all these bodies, their shoulders and the way up to the top edge.
+pub fn reach(bodies: &[Shape]) -> Rect {
+    let most = |f: fn(&Shape) -> f32| bodies.iter().map(f).fold(1.0, f32::max);
+    let (w, h) = (most(|k| k.w + 2.0 * shoulder(k)), most(|k| k.y + k.h));
+    Rect::new((CANVAS_W - w) / 2.0, 0.0, w, h)
 }
 
 pub const CARD_W: f32 = 220.0;
@@ -650,8 +658,10 @@ pub fn tabs(g: &mut Gfx, s: &Scene) {
     for (i, (view, icon)) in pages::tabs().enumerate() {
         let r = page_tab(i);
         let here = open == Some(view);
-        plate::hover(g, t, r, R_SMALL, s.hover == Some(Act::Page(view)));
-        g.icon(icon, r, 160, if here { t.ink } else { t.dim });
+        let over = s.hover == Some(Act::Page(view));
+        plate::hover_app(g, t, r, R_SMALL, over);
+        let size = (160.0 * plate::growth(r, over)).round() as u32;
+        g.icon(icon, r, size, if here || over { t.ink } else { t.dim });
         if view == View::Notes && s.unread_notes > 0 {
             g.fill(Rect::new(r.x + r.w - 9.0, r.y + 4.0, 7.0, 7.0), 3.5, Color::hex(0xCF5C62));
         }
@@ -754,6 +764,16 @@ pub(super) mod tests {
     }
 
     #[test]
+    fn the_mouse_is_caught_over_the_bodies_and_nowhere_else() {
+        let [rest, page, hidden] = [View::Rest, View::Home, View::Hidden].map(|v| shape(&scene(v)));
+        let (closed, both, gone) = (reach(&[rest]), reach(&[rest, page]), reach(&[hidden]));
+        // The middle of the canvas belongs to the window behind.
+        assert!(closed.has(CANVAS_W / 2.0, 0.0) && !closed.has(CANVAS_W / 2.0, 100.0) && !closed.has(100.0, 5.0));
+        assert_eq!((both.w, both.h), (page.w + 2.0 * SHOULDER, page.y + page.h));
+        assert_eq!(gone.h, 1.0);
+    }
+
+    #[test]
     fn the_colour_picker_fits_and_nothing_overlaps() {
         let mut s = scene(View::Settings);
         let sides = [(Section::Look, size::Dye::Accent), (Section::Wave, size::Dye::Bars)];
@@ -838,6 +858,7 @@ pub(super) mod tests {
             s.clips.insert(2, crate::clips::tests::drawing(1920, 1080, [150, 90, 40]));
             s.hover = match view {
                 View::Clips => Some(Act::Clip(0)),
+                View::Home => Some(Act::Page(View::Shot)),
                 View::Apps if !media => Some(Act::Own(Own::Notes)),
                 View::Tasks => Some(Act::DropTask(1)),
                 _ => None,

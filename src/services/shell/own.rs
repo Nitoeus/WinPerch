@@ -16,9 +16,10 @@ pub enum Own {
     Notes,
     Pictures,
     Clock,
+    Snip,
 }
 
-pub const ALL: [Own; 5] = [Own::Calculator, Own::Paint, Own::Notes, Own::Pictures, Own::Clock];
+pub const ALL: [Own; 6] = [Own::Calculator, Own::Paint, Own::Notes, Own::Pictures, Own::Clock, Own::Snip];
 
 /// Class of the window of a note that stands on the desktop.
 pub const STICKY: PCWSTR = w!("WinPerch.Note");
@@ -36,6 +37,7 @@ impl Own {
             Own::Notes => "winperch:notes",
             Own::Pictures => "winperch:pictures",
             Own::Clock => "winperch:clock",
+            Own::Snip => "winperch:snip",
         }
     }
 
@@ -49,6 +51,7 @@ impl Own {
             // Explorer starts it so too, with a picture: see installer.iss.
             Own::Pictures => "--pictures",
             Own::Clock => "--clock",
+            Own::Snip => "--snip",
         }
     }
 
@@ -60,6 +63,7 @@ impl Own {
             Own::Notes => w!("WinPerch.Notes"),
             Own::Pictures => w!("WinPerch.Pictures"),
             Own::Clock => w!("WinPerch.Clock"),
+            Own::Snip => w!("WinPerch.Snip"),
         }
     }
 
@@ -70,7 +74,13 @@ impl Own {
             Own::Notes => i18n::t("shell.own.notes"),
             Own::Pictures => i18n::t("shell.own.pictures"),
             Own::Clock => i18n::t("shell.own.clock"),
+            Own::Snip => i18n::t("shell.own.snip"),
         }
+    }
+
+    /// Its name where it stands among the others only.
+    pub fn short_name(self) -> &'static str {
+        self.name().trim_start_matches("WinPerch ")
     }
 
     /// Everything the search finds it by.
@@ -81,6 +91,7 @@ impl Own {
             Own::Notes => i18n::t("shell.own.notes_words"),
             Own::Pictures => i18n::t("shell.own.pictures_words"),
             Own::Clock => i18n::t("shell.own.clock_words"),
+            Own::Snip => i18n::t("shell.own.snip_words"),
         };
         format!("{} {more}", self.name())
     }
@@ -92,6 +103,7 @@ impl Own {
             Own::Notes => include_bytes!("../../../assets/notes.png"),
             Own::Pictures => include_bytes!("../../../assets/pictures.png"),
             Own::Clock => include_bytes!("../../../assets/clock.png"),
+            Own::Snip => include_bytes!("../../../assets/snip.png"),
         };
         image::decode_square(png, side).inspect_err(|e| log::line(&format!("could not read the icon of {self:?}: {e}"))).ok()
     }

@@ -48,7 +48,7 @@ impl Page for Apps {
                 let at = Rect::new((r.x + (r.w - ICON) / 2.0).round(), r.y + 11.0, ICON, ICON);
                 g.image(icon, plate::grown(at, over), 0.0);
             }
-            g.text(o.name(), Rect::new(r.x + 4.0, r.y + 57.0, r.w - 8.0, 20.0), TINY.align(Align::Center), t.ink);
+            g.text(o.short_name(), Rect::new(r.x + 4.0, r.y + 57.0, r.w - 8.0, 20.0), TINY.align(Align::Center), t.ink);
         }
         field(g, s);
         last_notes(g, s);

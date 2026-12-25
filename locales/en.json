@@ -737,5 +737,12 @@
   "perch.pages.settings.place": "Place",
   "perch.pages.settings.icons": "Icons",
   "perch.pages.settings.buttons": "Buttons on the dock",
-  "perch.pages.settings.colour_and_motion": "Colour and motion"
+  "perch.pages.settings.colour_and_motion": "Colour and motion",
+  "perch.pages.settings.shot_keys": "Screenshot keys",
+  "perch.pages.settings.shot_keys_note": "Print Screen and Win+Shift+S open WinPerch's",
+  "shell.own.snip": "WinPerch Snip",
+  "shell.own.snip_words": "screenshot snipping tool screen capture",
+  "tools.snip.delay": "Delay",
+  "tools.snip.seconds": "{n} s",
+  "tools.snip.get_ready": "Get the screen ready; the picture is taken when time is up"
 }

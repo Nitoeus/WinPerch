@@ -4,7 +4,7 @@
 use crate::image::Pixels;
 use crate::service::{News, Outbox};
 use crate::i18n;
-use crate::{clips, image, log, sides};
+use crate::{clips, focus, image, log, sides};
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -44,14 +44,14 @@ const LOOK: (u32, u32) = (680, 204);
 
 static BUSY: AtomicBool = AtomicBool::new(false);
 
-/// Takes the shot; always sends a `News::Shot` at the end. False if already taking one.
+/// Takes the shot; always sends a `News::Shot` at the end. False if one is being taken, here or in another of our programs.
 pub fn start(what: What, out: Outbox) -> bool {
     on_own_thread("screenshot", out, move |owner| take(what, owner), News::Shot)
 }
 
 /// Runs something that looks at the screen; `news` tells how it ended. Only one at a time: false if another is running.
 pub(super) fn on_own_thread<T: 'static>(name: &'static str, out: Outbox, work: impl FnOnce(isize) -> Result<Option<T>> + Send + 'static, news: fn(std::result::Result<Option<T>, ()>) -> News) -> bool {
-    if BUSY.swap(true, Ordering::SeqCst) {
+    if choosing() || BUSY.swap(true, Ordering::SeqCst) {
         return false;
     }
     let work = move || {
@@ -102,7 +102,7 @@ fn take(what: What, owner: isize) -> Result<Option<Shot>> {
 pub fn keep(dir: &Path, stem: &str, owner: isize, w: u32, h: u32, px: &[u8]) -> Result<Shot> {
     let path = save(dir, stem, w, h, px)?;
     copy(owner, w, h, px);
-    Ok(Shot { path, look: small(w, h, px) })
+    Ok(Shot { path, look: small(w, h, px, LOOK) })
 }
 
 pub(super) fn whole() -> RECT {
@@ -196,7 +196,7 @@ pub(super) fn both(a: RECT, b: RECT) -> RECT {
 }
 
 /// "Pictures\Screenshots"
-fn folder() -> PathBuf {
+pub fn folder() -> PathBuf {
     let known = |id| unsafe {
         let p = SHGetKnownFolderPath(id, KF_FLAG_CREATE, None).ok()?;
         let s = p.to_string().ok();
@@ -229,9 +229,9 @@ fn copy(owner: isize, w: u32, h: u32, px: &[u8]) {
     clips::give(owner, &[clips::picture(w, h, px)]);
 }
 
-/// Small version shown on the perch: each pixel is the average of the area it covers.
-fn small(w: u32, h: u32, px: &[u8]) -> Arc<Pixels> {
-    let (sw, sh) = image::fit((w, h), LOOK);
+/// Small version that fits `room`: each pixel is the average of the area it covers.
+pub fn small(w: u32, h: u32, px: &[u8], room: (u32, u32)) -> Arc<Pixels> {
+    let (sw, sh) = image::fit((w, h), room);
     let span = |i: u32, n: u32, from: u32| (i * from / n)..((i + 1) * from / n).max(i * from / n + 1).min(from);
     let mut out = Vec::with_capacity((sw * sh * 4) as usize);
     for y in 0..sh {
@@ -322,7 +322,8 @@ fn choose(bright: &Canvas, main: RECT) -> Result<Option<RECT>> {
             }
         };
         let _ = ShowWindow(hwnd, SW_SHOW);
-        let _ = SetForegroundWindow(hwnd);
+        // A key heard by the supervisor does not give this process the right to come forward on its own.
+        focus::bring(hwnd);
         let _ = SetFocus(Some(hwnd));
         let mut msg = MSG::default();
         while GetMessageW(&mut msg, None, 0, 0).as_bool() {
@@ -571,9 +572,9 @@ pub mod tests {
     #[test]
     fn the_small_one_keeps_its_shape() {
         let px = vec![90u8; 1920 * 1080 * 4];
-        let s = small(1920, 1080, &px);
+        let s = small(1920, 1080, &px, LOOK);
         assert_eq!((s.w, s.h, s.bgra.len(), &s.bgra[..4]), (362, 204, 362 * 204 * 4, &[90, 90, 90, 255][..]));
-        assert_eq!((small(3, 2, &px).w, small(5000, 1, &px).h), (3, 1));
+        assert_eq!((small(3, 2, &px, LOOK).w, small(5000, 1, &px, LOOK).h), (3, 1));
     }
 
     /// Selection window and clipboard; run only on a window station separate from the user's.

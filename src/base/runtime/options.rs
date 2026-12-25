@@ -50,6 +50,8 @@ pub enum Opt {
     WaveMiddle,
     /// The Win key opens our menu.
     WinKey,
+    /// Print Screen and Win+Shift+S take our screenshot.
+    ShotKeys,
     /// 12-hour clock.
     Clock12,
     /// Exchange rates may be downloaded.
@@ -64,7 +66,7 @@ pub enum Opt {
 pub const OWN_BARS: u32 = 3;
 
 /// (option, name in the settings file, how many states, first state)
-const ALL: [(Opt, &str, u32, u32); 33] = [
+const ALL: [(Opt, &str, u32, u32); 34] = [
     (Opt::Day, "perch-date", 2, 1),
     (Opt::Seconds, "perch-seconds", 2, 0),
     (Opt::Music, "perch-music", 2, 1),
@@ -94,6 +96,7 @@ const ALL: [(Opt, &str, u32, u32); 33] = [
     (Opt::WaveSolid, "sound-bars-solid", 3, 1),
     (Opt::WaveMiddle, "sound-bars-middle", 2, 1),
     (Opt::WinKey, "win-key", 2, 1),
+    (Opt::ShotKeys, "screenshot-keys", 2, 1),
     (Opt::Clock12, "clock-12", 2, 0),
     (Opt::Rates, "exchange-rates", 2, 1),
     (Opt::Motion, "animation", 3, 0),

@@ -57,11 +57,15 @@ pub fn hover_app(g: &Gfx, t: &Theme, r: Rect, radius: f32, over: bool) {
     }
 }
 
-/// Place of a program's icon, a little larger while the mouse is `over` it. Follows the icon growth of the dock.
-pub fn grown(r: Rect, over: bool) -> Rect {
+/// How much larger what stands in `r` is while the mouse is `over` it: 1 at rest. Follows the icon growth of the dock.
+pub fn growth(r: Rect, over: bool) -> f32 {
     let most = [0.0, 0.12, 0.2][options::get(Opt::Growth).min(2) as usize];
-    let k = glide::on(("grown", spot(r)), over, if over { HOVER_IN } else { HOVER_OUT });
-    r.inset(-r.w * most * k / 2.0)
+    1.0 + most * glide::on(("grown", spot(r)), over, if over { HOVER_IN } else { HOVER_OUT })
+}
+
+/// Place of a program's icon, a little larger while the mouse is `over` it.
+pub fn grown(r: Rect, over: bool) -> Rect {
+    r.inset(-r.w * (growth(r, over) - 1.0) / 2.0)
 }
 
 /// One of the options that stand side by side.

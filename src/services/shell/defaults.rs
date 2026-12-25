@@ -29,6 +29,8 @@ fn offer(own: Own) -> (&'static str, u32, &'static [&'static str]) {
         Own::Calculator => ("WinPerch.Calculation", 4, &["ms-calculator", "calculator"]),
         Own::Clock => ("WinPerch.Time", 5, &["ms-clock"]),
         Own::Notes => ("WinPerch.Text", 6, &[".txt", ".log", ".md"]),
+        // Opens nothing, so it is not in `ALL`.
+        Own::Snip => ("", 1, &[]),
     }
 }
 

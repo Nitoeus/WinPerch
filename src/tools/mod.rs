@@ -1,4 +1,4 @@
-//! Programs with windows of their own: calculator, paint, notes, pictures and clock. See `own` for how they are started.
+//! Programs with windows of their own: calculator, paint, notes, pictures, clock and screenshots. See `own` for how they are started.
 
 mod calculator;
 mod clock;
@@ -9,6 +9,7 @@ mod notes;
 mod paint;
 mod parts;
 mod pictures;
+mod snip;
 
 use crate::own::Own;
 use crate::{focus, i18n, log, options, size, window};
@@ -47,7 +48,7 @@ pub fn run(tool: Own, more: Option<&str>) {
     let path = more.map(std::path::PathBuf::from);
     unsafe {
         // One of these is enough; there may be several drawings and pictures.
-        if matches!(tool, Own::Calculator | Own::Clock)
+        if matches!(tool, Own::Calculator | Own::Clock | Own::Snip)
             && let Ok(h) = FindWindowW(tool.class(), None)
         {
             focus::bring(h);
@@ -59,6 +60,7 @@ pub fn run(tool: Own, more: Option<&str>) {
         Ok(match tool {
             Own::Calculator => Box::new(calculator::Calculator::new(hwnd)?) as Box<dyn window::Program>,
             Own::Clock => Box::new(clock::Clock::new(hwnd)?),
+            Own::Snip => Box::new(snip::Snip::new(hwnd)?),
             Own::Pictures => Box::new(pictures::Pictures::new(hwnd, path)?),
             _ => Box::new(paint::Paint::new(hwnd, path)?),
         })

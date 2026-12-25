@@ -115,6 +115,7 @@ fn general_groups(s: &Scene) -> Vec<Group> {
             vec![
                 line(i18n::t("perch.pages.settings.start_with_windows"), "", Control::Switch(s.autostart, Act::Autostart)),
                 Line { on: s.dock, ..switch(i18n::t("perch.pages.settings.win_key"), i18n::t("perch.pages.settings.opens_the_winperch_menu"), Opt::WinKey) },
+                switch(i18n::t("perch.pages.settings.shot_keys"), i18n::t("perch.pages.settings.shot_keys_note"), Opt::ShotKeys),
             ],
         ),
         group(

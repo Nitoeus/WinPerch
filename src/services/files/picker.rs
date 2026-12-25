@@ -2,7 +2,7 @@
 
 use super::shot::{self, Canvas, both, fill, shift, write};
 use crate::service::{News, Outbox};
-use crate::{clips, sides};
+use crate::{clips, focus, sides};
 use std::cell::RefCell;
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Gdi::*;
@@ -81,7 +81,7 @@ fn choose() -> Result<Option<u32>> {
         let made = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW, CLASS, w!("WinPerch"), WS_POPUP, at.left, at.top, at.right - at.left, at.bottom - at.top, None, None, Some(module), None);
         let hwnd = made.inspect_err(|_| LOOK.set(None))?;
         let _ = ShowWindow(hwnd, SW_SHOW);
-        let _ = SetForegroundWindow(hwnd);
+        focus::bring(hwnd);
         let _ = SetFocus(Some(hwnd));
         let mut msg = MSG::default();
         while GetMessageW(&mut msg, None, 0, 0).as_bool() {

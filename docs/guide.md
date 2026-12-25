@@ -19,7 +19,7 @@
 - **Network:** the connection, the Wi-Fi switch and nearby networks. Click a known network to connect; the password of a new one is typed in Windows' own window.
 - **Notifications:** the bell lists Windows notifications. Click opens the app, the cross removes one, **Clear all** removes all.
 - **Virtual desktops:** each dot is a desktop, the long one is the current one. Click to switch, add or close.
-- **WinPerch apps:** a button that opens Calc, Paint, Notes, Pictures and Clock.
+- **WinPerch apps:** a button that opens Calc, Paint, Notes, Pictures, Clock and Snip.
 - **Calendar:** click the clock.
 - **Update mark:** appears only when a newer WinPerch is out, and opens the update page.
 - **Desktop:** the thin line at the far right shows the desktop; click again to bring the windows back.
@@ -41,7 +41,7 @@ Units and currencies are converted too, such as `5 mil km`, `100 f c` or `20 usd
 The install date of Store apps is not known: those that appear after WinPerch first ran count as new.
 
 The Win key and Ctrl+Esc open this menu instead of Windows' own. Shortcuts such as Win+E do not change. Turn it off in Settings, General.
-A keyboard hook is used for this: it only looks at whether the Win key was pressed alone and does not record keys. It is not installed while the option is off.
+A keyboard hook is used for this: it only looks for the Win key pressed alone and the [screenshot keys](#screenshots), and does not record keys. It is not installed while both options are off.
 
 ## WinPerch apps
 
@@ -61,6 +61,8 @@ They are in the apps button on the dock, on the Apps page of the Perch, in the s
   Saved files do not keep photo details such as place and date. Only the first frame of an animated GIF is shown.
 - **WinPerch Clock:** alarms, a stopwatch with laps and world clocks. The Perch rings the alarm: the Clock window may be closed, but WinPerch must be running.
   It does not ring while the computer is off or asleep; a missed alarm is reported later.
+- **WinPerch Snip:** takes an area or window, one display or all displays, at once or after 3, 5 or 10 seconds. The last six pictures in your screenshots folder are listed: edit, copy, copy the text or show in the folder. Also picks a colour from the screen.
+  Arrow keys choose a picture, Enter edits it, Ctrl+C copies it, Esc gives up the countdown or closes.
 
 **Making them the default:** in Settings, Default apps, **Choose** opens that app's page in Windows Settings; the choice is made there, because Windows does not let programs make themselves the default.
 In the portable version the first **Choose** registers the apps; run `winperch.exe --withdraw-defaults` before deleting the folder to remove the entries.
@@ -76,7 +78,7 @@ In the portable version the first **Choose** registers the apps; run `winperch.e
 | Tasks | Type a task with a time, and it reminds you when the time comes |
 | Calendar | Dots under a day are tasks. Click a day and use + to add one. The wheel changes the month |
 
-It hides in full-screen games and videos and lets go of its shortcuts. Over a maximised window it shrinks to a thin line.
+It hides in full-screen games and videos and lets go of its shortcuts, except the screenshot keys. Over a maximised window it shrinks to a thin line.
 It can be shown on every display (Settings, Displays). While closed it shows the time and date, and the cover with moving bars while music plays.
 
 ### File converter
@@ -95,7 +97,9 @@ Everything happens on your computer. HEIC, AVIF and some videos may need a codec
 
 ### Screenshots
 
-Ctrl+Print Screen or the camera page starts one. Drag for an area, click for a window, Esc cancels. The picture goes to the clipboard and is saved as PNG in the `Screenshots` folder of your pictures.
+Print Screen, Win+Shift+S, WinPerch Snip or the camera page starts one. Drag for an area, click for a window, Esc cancels. The picture goes to the clipboard and is saved as PNG in the `Screenshots` folder of your pictures.
+
+The keys open this instead of Windows' own tool; no Windows setting is changed. With **Screenshot keys** off in Settings, General, they go back to Windows and Ctrl+Print Screen starts ours. Alt+Print Screen and Win+Print Screen always belong to Windows.
 
 - **Edit:** draw arrows and boxes, blur an area. The result is a new file.
 - **Copy text:** copies the text in the picture, using Windows' own text recognition; the language must be installed in Windows.
@@ -117,7 +121,7 @@ Open them from the gear page of the Perch, the tray menu, or by right-clicking a
 - **Sound bars:** look and motion of the bars.
 - **Displays:** Perch and dock for each monitor.
 - **Default apps:** see above.
-- **General:** start with Windows, Win key, game mode, clock format, exchange rates, animation speed, language, and the version with its update check.
+- **General:** start with Windows, Win key, screenshot keys, game mode, clock format, exchange rates, animation speed, language, and the version with its update check.
 
 **Language:** Turkish if Windows is in Turkish, otherwise English. The choice in Settings, General comes first; WinPerch reopens when it changes.
 
@@ -133,5 +137,5 @@ Open them from the gear page of the Perch, the tray menu, or by right-clicking a
 - Recent files stay empty if recently used items are turned off in Windows' Start settings.
 - Unread counts appear only for apps that notify through Windows or write the number in their window title.
 - Files cannot be dropped on the Perch while a full-screen app hides it.
-- While a window running as administrator is in front, only Windows hears the Win key: its menu shows first, and WinPerch opens its own right after.
+- While a window running as administrator is in front, only Windows hears the Win key: its menu shows first, and WinPerch opens its own right after. Screenshot keys open Windows' tool then.
 - Tray icons of some apps running as administrator may not respond to clicks.

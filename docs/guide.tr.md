@@ -19,7 +19,7 @@
 - **Ağ:** Ağ simgesi bağlantıyı, Wi-Fi anahtarını ve yakındaki Wi-Fi ağlarını açar. Kayıtlı ağa tıklayınca bağlanır; yeni ağın parolası Windows'un kendi penceresinde yazılır.
 - **Bildirimler:** Zil, Windows'un bildirimlerini listeler. Tıklayınca uygulaması açılır, çarpı siler, **Temizle** hepsini siler.
 - **Sanal masaüstleri:** Her nokta bir masaüstüdür, uzun olanı açık olandır. Tıklayınca geçiş, yeni masaüstü ve kapatma paneli açılır. Ayarlar, Dock bölümünden kapatılır.
-- **WinPerch uygulamaları:** Hesap, Paint, Notlar, Resim ve Saat'i açan düğme. Ayarlar, Dock bölümünden kapatılır.
+- **WinPerch uygulamaları:** Hesap, Paint, Notlar, Resim, Saat ve Alıntı'yı açan düğme. Ayarlar, Dock bölümünden kapatılır.
 - **Takvim:** Saate tıklayınca açılır.
 - **Güncelleme işareti:** Yalnızca yeni bir WinPerch sürümü çıkınca görünür, güncelleme sayfasını açar.
 - **Masaüstü:** En sağdaki ince çizgi masaüstünü gösterir; bir daha tıklayınca pencereler geri gelir.
@@ -43,7 +43,7 @@ Birim ve döviz de çevrilir: `20 dolar kaç tl`, `5 mil km`, `100 f c`, `2 bin 
 Mağaza uygulamalarının kurulum tarihi bilinmez: WinPerch'un ilk çalışmasından sonra görünenler yeni sayılır.
 
 Win tuşu ve Ctrl+Esc bu menüyü açar, Windows'unki açılmaz. Win+E gibi kısayollar değişmez. Ayarlar, Genel bölümünden kapatılır.
-Bunun için bir klavye kancası kurulur: yalnız Win tuşunun tek başına basılıp basılmadığına bakar, basılan tuşları kaydetmez. Seçenek kapalıyken kurulmaz.
+Bunun için bir klavye kancası kurulur: yalnız tek başına basılan Win tuşuna ve [ekran alıntısı tuşlarına](#ekran-görüntüsü) bakar, basılan tuşları kaydetmez. İki seçenek de kapalıyken kurulmaz.
 
 ## WinPerch uygulamaları
 
@@ -69,6 +69,8 @@ Dock'taki uygulamalar düğmesinde, Perch'ün Uygulamalar sayfasında, başlang�
   hareketli GIF'in yalnızca ilk karesi görünür.
 - **WinPerch Saat**: alarm, turlu kronometre ve dünya saatleri. Alarmı Perch çalar: Saat penceresi kapalı olabilir ama WinPerch açık olmalıdır.
   Tam ekran oyunda 20 saniye ses verir, balonu oyundan çıkınca gösterir. Bilgisayar kapalıyken ya da uykudayken çalmaz, kaçan alarm sonradan bildirilir.
+- **WinPerch Alıntı**: alanı ya da pencereyi, tek ekranı ya da bütün ekranları hemen veya 3, 5, 10 saniye sonra alır. Ekran görüntüleri klasöründeki son altı resmi listeler:
+  düzenle, kopyala, yazısını al, klasörde göster. Ekrandan renk de seçer. Ok tuşları resim seçer, Enter düzenler, Ctrl+C kopyalar, Esc geri sayımdan vazgeçer ya da pencereyi kapatır.
 
 **Varsayılan yapmak:** Ayarlar, Varsayılanlar bölümünde uygulamanın yanındaki **Seç**, Windows Ayarları'nda o uygulamanın sayfasını açar;
 seçim orada yapılır, çünkü Windows programların kendini varsayılan yapmasına izin vermez. Resim ve Paint resim türleri, Notlar TXT, LOG ve MD için, Hesap
@@ -91,7 +93,7 @@ Perch'ün dişli sayfasında, tepsi menüsünde ya da dock'un boş yerine sağ t
 - **Dock**: biçim, otomatik gizlenme, simge büyümesi, önizleme, bildirim sayıları, uygulama adları.
 - **Ses çubukları**: dock'un üstündeki çubukların görünümü ve hareketi, canlı önizlemeyle.
 - **Ekranlar**: her monitör için Perch ve dock ayrı ayrı.
-- **Genel**: Windows ile başlama, Win tuşu, oyun modu, 12/24 saat, döviz kurları, animasyon hızı, dil (Sistem, English, Türkçe).
+- **Genel**: Windows ile başlama, Win tuşu, ekran alıntısı tuşları, oyun modu, 12/24 saat, döviz kurları, animasyon hızı, dil (Sistem, English, Türkçe).
 
 ## Dil
 
@@ -129,9 +131,12 @@ uzantısı gerekebilir.
 
 ## Ekran görüntüsü
 
-Ctrl+Print Screen ya da Perch'ün kamera sayfası açar. Sürükleyince alan, tıklayınca pencere alınır; Esc vazgeçer. Sayfadan
+Print Screen, Win+Shift+S, WinPerch Alıntı ya da Perch'ün kamera sayfası açar. Sürükleyince alan, tıklayınca pencere alınır; Esc vazgeçer. Sayfadan
 istenen tek ekran ya da bütün ekranlar da alınabilir. Görüntü panoya konur ve `Resimler\Ekran Görüntüleri` klasörüne PNG olarak kaydedilir;
 Perch'ten açılabilir ya da dönüştürücüye gönderilebilir.
+
+Bu tuşlar Windows'un aracı yerine bunu açar; hiçbir Windows ayarı değişmez. Ayarlar, Genel bölümünde **Ekran alıntısı tuşları** kapatılınca tuşlar Windows'a döner,
+bizimki Ctrl+Print Screen ile açılır. Alt+Print Screen ve Win+Print Screen her zaman Windows'undur.
 
 - **Düzenle**: ok ve kutu çizer, seçilen yeri bulanıklaştırır. Ctrl+Z geri alır, Enter kaydeder, Esc kapatır. Sonuç yeni dosya olarak kaydedilir ve panoya konur, asıl görüntü değişmez.
 - **Yazı al**: görüntüdeki yazıyı panoya kopyalar. Windows'un kendi tanıyıcısını kullanır; dilin Windows'ta kurulu olması gerekir.
@@ -148,7 +153,7 @@ Perch'ten açılabilir ya da dönüştürücüye gönderilebilir.
 | Liste | "çay 5 dk", "yarın 9:30 dişçi", "kira cuma" yazınca zamanı gelince hatırlatır |
 | Takvim | Günün altındaki noktalar listedeki işlerdir. Güne tıkla, + ile o güne ekle. Tekerlek ayı değiştirir |
 
-Tam ekran oyun ve videoda gizlenir, kısayollarını bırakır. Büyütülmüş pencerede ince çizgiye iner.
+Tam ekran oyun ve videoda gizlenir, ekran alıntısı tuşları dışındaki kısayollarını bırakır. Büyütülmüş pencerede ince çizgiye iner.
 Windows'un açık ya da koyu temasını izler.
 
 Ayarlar, Ekranlar bölümünden her ekranda gösterilebilir. Liste, pano ve zamanlayıcı bütün ekranlarda ortaktır; arama ve ayarlar
@@ -162,5 +167,5 @@ Kapalıyken saati ve günü, müzik çalarken kapağı ve çalan sese göre oyna
 - Son dosyalar, Windows'un Kişiselleştirme > Başlat ayarında son kullanılan öğeler kapalıysa boş kalır.
 - Bildirim sayısı yalnız Windows'a bildirim gönderen ya da sayıyı pencere başlığında yazan uygulamalarda çıkar.
 - Tam ekran uygulamada Perch gizli olduğu için dosya bırakılamaz.
-- Yönetici olarak çalışan bir pencere öndeyken Win tuşunu yalnız Windows duyar: önce onun menüsü görünür, WinPerch kendi menüsünü hemen ardından açar.
+- Yönetici olarak çalışan bir pencere öndeyken Win tuşunu yalnız Windows duyar: önce onun menüsü görünür, WinPerch kendi menüsünü hemen ardından açar. O sırada ekran alıntısı tuşları Windows'un aracını açar.
 - Yönetici olarak çalışan bazı uygulamaların arka plan simgesi görünür ama tıklamaya yanıt vermeyebilir.

@@ -154,8 +154,11 @@ impl App {
                 match done {
                     Ok(Some(s)) => {
                         self.scene.shot = Some(s);
-                        self.open_page(View::Shot);
-                        self.hold = HOLD;
+                        // It is on the clipboard and saved; the page does not come over a game.
+                        if !self.covered() {
+                            self.open_page(View::Shot);
+                            self.hold = HOLD;
+                        }
                     }
                     Ok(None) => {}
                     Err(()) => self.say('\u{E783}', i18n::t("perch.news.couldnt_take_the_picture")),

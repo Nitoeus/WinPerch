@@ -1,7 +1,22 @@
 # Changelog · Sürüm geçmişi
 
-## WinPerch 1.1.0
+## WinPerch 1.2.0
 
+### English
+
+- **WinPerch Snip:** a new app for screenshots. Takes an area, a window, one display or all of them, now or after 3, 5 or 10 seconds, and lists the last ones to edit, copy or read
+- **Screenshot keys:** Print Screen and Win+Shift+S now open WinPerch's own tool. Turn it off in Settings, General to give them back to Windows
+- **Perch pages:** the icons at the top light up and grow when pointed at. Follows the icon growth setting
+- **Fixed:** while the Perch was moving, clicks well below or beside it could open it again and again instead of reaching the window behind
+
+### Türkçe
+
+- **WinPerch Alıntı:** ekran görüntüsü için yeni uygulama. Alanı, pencereyi, tek ekranı ya da bütün ekranları hemen veya 3, 5, 10 saniye sonra alır; son görüntüleri düzenlemek, kopyalamak ya da yazısını almak için listeler
+- **Ekran alıntısı tuşları:** Print Screen ve Win+Shift+S artık WinPerch'in kendi aracını açar. Ayarlar, Genel bölümünden kapatılınca tuşlar Windows'a döner
+- **Perch sayfaları:** üstteki simgeler, üstlerine gelince aydınlanır ve büyür. Simge büyümesi ayarına uyar
+- **Düzeltildi:** Perch hareket ederken epey altına ya da yanına yapılan tıklamalar arkadaki pencereye gitmek yerine onu tekrar tekrar açabiliyordu
+
+## WinPerch 1.1.0
 ### English
 
 - **Your own colours:** a colour picker for the accent and the background, with a `#RRGGBB` box and recent colours. The shade is adjusted when text would be hard to read

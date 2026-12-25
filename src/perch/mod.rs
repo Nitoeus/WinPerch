@@ -30,7 +30,7 @@ use others::Wires;
 use view::{Goal, Act, Popup, Scene, Section, Shape, View};
 use crate::flow::Flow;
 use crate::shadow::{self, Shadow};
-use crate::window::{self, FrontWatch, Program, WM_FRONT, WM_SETTINGS, WM_SIZES, taskbar_created};
+use crate::window::{self, FrontWatch, Program, WM_FRONT, WM_PICTURES, WM_SETTINGS, WM_SHOOT, WM_SIZES, taskbar_created};
 use crate::focus::is_overlay;
 use crate::{audio, badges, bands, brightness, clips, dock, drop as drops, log, media, notes, own, picker, quiet, radios, shot, sides, size, spectrum, stats, taskbar, tasks, theme, tools, update};
 use std::sync::Arc;
@@ -156,6 +156,10 @@ pub struct App {
     radius: Spring,
     fade: Spring,
     moving: bool,
+    /// Bodies of the last frames, newest first. The screen shows a frame a little later than it is drawn.
+    trail: [Shape; 3],
+    /// Part of the window that is seen and catches the mouse, in pixels.
+    region: RECT,
     dirty: bool,
     flow: Flow,
     beat: Beat,
@@ -308,6 +312,8 @@ impl App {
             radius: Spring::new(k.radius, 0.30, 1.0),
             fade: Spring::new(1.0, 0.26, 1.0),
             moving: false,
+            trail: [k; 3],
+            region: RECT::default(),
             dirty: true,
             flow: Flow::default(),
             beat: Beat::default(),
@@ -421,7 +427,7 @@ impl App {
             // The shadow reaches a little further below the page.
             let tall = ((view::CANVAS_H + shadow::DROP * 2.0) * self.scale).ceil() as i32;
             self.shadow.place(self.hwnd, x, info.rcMonitor.top, w, tall, self.scale);
-            self.set_region(self.moving);
+            self.set_region();
             self.dirty = true;
         }
     }
@@ -444,20 +450,22 @@ impl App {
         self.animate();
     }
 
-    /// Clicks are caught only over the perch. While motion runs the whole canvas is open.
-    fn set_region(&self, whole: bool) {
-        let mut r = view::hot(&self.scene);
-        if whole {
-            r = crate::gfx::Rect::new(0.0, 0.0, view::CANVAS_W, view::CANVAS_H);
-        } else if r.h > 20.0 {
-            // Show the shoulders too.
-            r = crate::gfx::Rect::new(r.x - 10.0, 0.0, r.w + 20.0, r.h);
-        }
+    /// Clicks are caught only over the perch, also while it moves: the rest of the canvas is not seen, and a
+    /// click there belongs to the window behind.
+    fn set_region(&mut self) {
+        let goal = view::shape(&self.scene);
+        let [a, b, c] = self.trail;
+        let r = if self.moving { view::reach(&[goal, a, b, c]) } else { view::reach(&[goal]) };
         let px = |v: f32| (v * self.scale).round() as i32;
-        unsafe {
-            let region = CreateRectRgn(px(r.x - 1.0), 0, px(r.x + r.w + 1.0), px(r.y + r.h + 1.0));
-            SetWindowRgn(self.hwnd, Some(region), false);
+        let region = RECT { left: px(r.x - 1.0), top: 0, right: px(r.x + r.w + 1.0), bottom: px(r.h + 1.0) };
+        if std::mem::replace(&mut self.region, region) != region {
+            unsafe { SetWindowRgn(self.hwnd, Some(CreateRectRgnIndirect(&region)), false) };
         }
+    }
+
+    /// The body as it is drawn now.
+    fn body(&self) -> Shape {
+        Shape { w: self.w.value, h: self.h.value, y: self.y.value, radius: self.radius.value }
     }
 
     fn animate(&mut self) {
@@ -479,7 +487,8 @@ impl App {
         if !self.moving {
             self.moving = true;
             self.beat.start();
-            self.set_region(true);
+            self.trail = [self.body(); 3];
+            self.set_region();
         }
         self.dirty = true;
     }
@@ -726,6 +735,11 @@ impl App {
         }
     }
 
+    /// Is a full-screen game or video in front right now? `full` follows a little later.
+    fn covered(&self) -> bool {
+        rest_for(unsafe { GetForegroundWindow() }, self.monitor) == View::Hidden
+    }
+
     /// Entered or left a full-screen game or video.
     fn full_screen(&mut self, now: bool) {
         if now && self.scene.game_mode {
@@ -792,17 +806,16 @@ impl Program for App {
                 done &= s.settled();
             }
             self.dirty = true;
-            if done {
-                self.moving = false;
-                self.set_region(false);
-                if self.scene.view == View::Hidden {
-                    unsafe {
-                        let _ = ShowWindow(self.hwnd, SW_HIDE);
-                    }
-                    self.shadow.show(false);
-                    if self.off && self.side.is_some() {
-                        self.post(WM_CLOSE, 0);
-                    }
+            self.trail = [self.body(), self.trail[0], self.trail[1]];
+            self.moving = !done;
+            self.set_region();
+            if done && self.scene.view == View::Hidden {
+                unsafe {
+                    let _ = ShowWindow(self.hwnd, SW_HIDE);
+                }
+                self.shadow.show(false);
+                if self.off && self.side.is_some() {
+                    self.post(WM_CLOSE, 0);
                 }
             }
         }
@@ -810,11 +823,11 @@ impl Program for App {
         if !std::mem::take(&mut self.dirty) {
             return;
         }
+        let now = self.body();
         let Some(g) = &mut self.gfx else {
             (self.moving, self.flow) = (false, Flow::default());
-            return;
+            return self.set_region();
         };
-        let now = Shape { w: self.w.value, h: self.h.value, y: self.y.value, radius: self.radius.value };
         self.shadow.draw(view::cast(&now));
         self.flow.begin(self.scene.dark);
         g.begin();
@@ -877,6 +890,8 @@ impl Program for App {
                     if let Some(act) = view::act_at(&self.scene, x, y) {
                         self.press(act, x);
                     }
+                } else if matches!(self.scene.view, View::Rest | View::Slim | View::Popup) && !view::reach(&[view::shape(&self.scene)]).has(x, y) {
+                    // On a page that is still closing, not on the closed perch: it must not open again.
                 } else if let Some(Goal::Note(id)) = self.scene.popup.as_ref().filter(|_| self.scene.view == View::Popup).and_then(|p| p.target) {
                     own::open_note(id);
                     self.show(self.base);
@@ -950,6 +965,8 @@ impl Program for App {
             WM_ALARMS => self.read_alarms(),
             WM_REMINDERS => self.read_reminders(),
             WM_FRONT => self.front_changed(wp.0 != 0),
+            WM_SHOOT => self.shoot(shot::What::Area),
+            WM_PICTURES => self.in_pictures(wp.0 != 0),
             WM_SETTINGS if wp.0 == 0 => self.open_settings(),
             WM_SETTINGS if wp.0 == 2 => {
                 self.scene.section = view::Section::Wave;

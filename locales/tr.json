@@ -737,5 +737,12 @@
   "perch.pages.settings.place": "Duruş",
   "perch.pages.settings.icons": "Simgeler",
   "perch.pages.settings.buttons": "Dock düğmeleri",
-  "perch.pages.settings.colour_and_motion": "Renk ve hareket"
+  "perch.pages.settings.colour_and_motion": "Renk ve hareket",
+  "perch.pages.settings.shot_keys": "Ekran alıntısı tuşları",
+  "perch.pages.settings.shot_keys_note": "Print Screen ve Win+Shift+S WinPerch'inkini açar",
+  "shell.own.snip": "WinPerch Alıntı",
+  "shell.own.snip_words": "ekran alıntısı aracı ekran görüntüsü screenshot snip",
+  "tools.snip.delay": "Gecikme",
+  "tools.snip.seconds": "{n} sn",
+  "tools.snip.get_ready": "Ekranı hazırlayın; süre bitince alınacak"
 }

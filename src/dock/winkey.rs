@@ -1,4 +1,5 @@
-//! When the Win key is pressed on its own, the dock's menu opens instead of Windows' Start.
+//! When the Win key is pressed on its own, the dock's menu opens instead of Windows' Start; Print Screen and
+//! Win+Shift+S take our screenshot instead of opening Windows' tool.
 //!
 //! Windows opens its own menu when Win is released with no other key in between. So the release is held back
 //! and "dummy key, Win released" is sent instead. The dummy key is still down while Win is released: even if
@@ -7,13 +8,12 @@
 //!
 //! The hook is in the supervisor process: Windows does not call a process's keyboard hook while its own window
 //! is in front if it also takes raw keyboard input, and the perch does (Caps Lock). In the same process, the
-//! second Win press opened Windows' menu over ours. It is not installed at all while the option or the dock
-//! is off.
+//! second Win press opened Windows' menu over ours. It is not installed at all while nothing here is wanted.
 
 use super::{CLASS, SETTING, find};
 use crate::options::{self, Opt};
-use crate::window::{self, WM_START};
-use crate::{log, sys};
+use crate::window::{self, WM_SHOOT, WM_START};
+use crate::{log, perch, sys};
 use std::cell::{Cell, RefCell};
 use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -42,6 +42,8 @@ enum Do {
     Hush,
     /// Ctrl+Esc: hold the key, open the menu.
     OpenNow,
+    /// Hold the key, take a screenshot.
+    Shoot,
     /// Hold the key.
     Eat,
 }
@@ -54,13 +56,21 @@ struct Keys {
     alone: bool,
     /// The Esc of Ctrl+Esc was held back; its release will be held too.
     esc: bool,
+    /// The key that took a screenshot was held back; so are its repeats and its release.
+    shot: Option<VIRTUAL_KEY>,
 }
 
 impl Keys {
     /// `was_down`: the key was already down before this event. `plain_ctrl`: only Ctrl is down. `ready`: the dock is on screen,
-    /// the menu can open.
-    fn press(&mut self, key: VIRTUAL_KEY, down: bool, was_down: bool, plain_ctrl: impl Fn() -> bool, ready: impl Fn() -> bool) -> Do {
+    /// the menu can open. `shoots`: together with what is down, the key asks for a screenshot.
+    fn press(&mut self, key: VIRTUAL_KEY, down: bool, was_down: bool, plain_ctrl: impl Fn() -> bool, ready: impl Fn() -> bool, shoots: impl Fn() -> bool) -> Do {
         match (key, down) {
+            (k, true) if self.shot == Some(k) => Do::Eat,
+            (k, false) if self.shot.take_if(|s| *s == k).is_some() => Do::Eat,
+            (_, true) if shoots() => {
+                (self.shot, self.alone) = (Some(key), false);
+                Do::Shoot
+            }
             (VK_LWIN | VK_RWIN, true) => {
                 match self.win {
                     // If its last release was not heard (Win+L, administrator window) this is a new press.
@@ -96,7 +106,18 @@ impl Keys {
     }
 }
 
+/// Print Screen on its own, or Win+Shift+S. With other keys Windows does something else, which is left alone.
+fn asks_for_shot(key: VIRTUAL_KEY, held: impl Fn(VIRTUAL_KEY) -> bool) -> bool {
+    if !matches!(key, VK_SNAPSHOT | VK_S) {
+        return false;
+    }
+    let down = [held(VK_LWIN) || held(VK_RWIN), held(VK_SHIFT), held(VK_CONTROL), held(VK_MENU)];
+    down == [key == VK_S, key == VK_S, false, false]
+}
+
 thread_local! {
+    /// What is listened for: the lone Win key, the screenshot keys.
+    static WANTED: Cell<(bool, bool)> = const { Cell::new((false, false)) };
     static KEYS: RefCell<Keys> = RefCell::default();
     static HOOK: Cell<Option<HHOOK>> = const { Cell::new(None) };
 }
@@ -115,10 +136,20 @@ extern "system" fn hook(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
         let down = matches!(wp.0 as u32, WM_KEYDOWN | WM_SYSKEYDOWN);
         let held = |k: VIRTUAL_KEY| GetAsyncKeyState(k.0 as i32) < 0;
         let plain_ctrl = || held(VK_CONTROL) && ![VK_SHIFT, VK_MENU, VK_LWIN, VK_RWIN].into_iter().any(held);
-        let what = KEYS.with_borrow_mut(|s| s.press(key, down, held(key), plain_ctrl, || find().is_some()));
+        let what = KEYS.with_borrow_mut(|s| {
+            let (menu, shots) = WANTED.get();
+            s.press(key, down, held(key), plain_ctrl, || menu && find().is_some(), || shots && asks_for_shot(key, held) && FindWindowW(perch::CLASS, None).is_ok())
+        });
         match what {
             Do::Pass => return next(),
             Do::Eat => {}
+            Do::Shoot => {
+                // Windows did not hear the S: without another key in between Win would open its menu.
+                if held(VK_LWIN) || held(VK_RWIN) {
+                    send(&[input(MASK, 0, KEYBD_EVENT_FLAGS(0)), input(MASK, 0, KEYEVENTF_KEYUP)]);
+                }
+                window::tell(perch::CLASS, WM_SHOOT, 0);
+            }
             // If it could not be sent the key does not count as released; then let it go its own way.
             Do::Open | Do::Hush if !release(key, k.scanCode) => return next(),
             Do::Hush => {}
@@ -128,19 +159,22 @@ extern "system" fn hook(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     }
 }
 
+fn input(vk: VIRTUAL_KEY, scan: u16, flags: KEYBD_EVENT_FLAGS) -> INPUT {
+    INPUT { r#type: INPUT_KEYBOARD, Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: vk, wScan: scan, dwFlags: flags, time: 0, dwExtraInfo: OURS } } }
+}
+
+fn send(all: &[INPUT]) -> bool {
+    unsafe { SendInput(all, size_of::<INPUT>() as i32) == all.len() as u32 }
+}
+
 /// Presses the dummy key, releases Win while it is down, then releases the dummy key.
 fn release(win: VIRTUAL_KEY, scan: u32) -> bool {
-    let key = |vk, scan, flags| INPUT {
-        r#type: INPUT_KEYBOARD,
-        Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: vk, wScan: scan, dwFlags: flags, time: 0, dwExtraInfo: OURS } },
-    };
-    let all = [key(MASK, 0, KEYBD_EVENT_FLAGS(0)), key(win, scan as u16, KEYEVENTF_KEYUP | KEYEVENTF_EXTENDEDKEY), key(MASK, 0, KEYEVENTF_KEYUP)];
-    unsafe { SendInput(&all, size_of::<INPUT>() as i32) == all.len() as u32 }
+    send(&[input(MASK, 0, KEYBD_EVENT_FLAGS(0)), input(win, scan as u16, KEYEVENTF_KEYUP | KEYEVENTF_EXTENDEDKEY), input(MASK, 0, KEYEVENTF_KEYUP)])
 }
 
 /// Hook of the listening thread; None while it is off.
 fn put() {
-    HOOK.set(unsafe { SetWindowsHookExW(WH_KEYBOARD_LL, Some(hook), None, 0) }.map_err(|e| log::line(&format!("cannot listen to the Win key: {e}"))).ok());
+    HOOK.set(unsafe { SetWindowsHookExW(WH_KEYBOARD_LL, Some(hook), None, 0) }.map_err(|e| log::line(&format!("cannot listen to the keys: {e}"))).ok());
 }
 
 fn take_off() {
@@ -149,7 +183,7 @@ fn take_off() {
     }
 }
 
-/// The option or the dock changed: the listener looks at the settings again.
+/// An option or the dock changed: the listener looks at the settings again.
 pub fn sync() {
     window::tell(EAR, WM_SYNC, 0);
 }
@@ -163,7 +197,7 @@ pub fn renew() {
 pub fn start() {
     std::thread::spawn(|| {
         if let Err(e) = listen() {
-            log::line(&format!("cannot listen to the Win key: {e}"));
+            log::line(&format!("cannot listen to the keys: {e}"));
         }
     });
 }
@@ -189,7 +223,8 @@ fn listen() -> windows::core::Result<()> {
 extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     match msg {
         WM_SYNC => {
-            let wanted = options::reread(Opt::WinKey) != 0 && sys::setting(SETTING);
+            WANTED.set((options::reread(Opt::WinKey) != 0 && sys::setting(SETTING), options::reread(Opt::ShotKeys) != 0));
+            let wanted = WANTED.get().0 || WANTED.get().1;
             if wanted != HOOK.get().is_some() {
                 if wanted { put() } else { take_off() }
             }
@@ -204,6 +239,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
     }
     LRESULT(0)
 }
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -217,7 +253,7 @@ mod tests {
             let was = held.contains(&k);
             held.retain(|h| *h != k);
             held.extend(down.then_some(k));
-            s.press(k, down, was, || ctrl, || ready)
+            s.press(k, down, was, || ctrl, || ready, || asks_for_shot(k, |k| held.contains(&k)))
         };
         keys.iter().map(|(k, d)| one(*k, *d)).collect()
     }
@@ -243,19 +279,37 @@ mod tests {
     fn a_missed_event_does_not_bring_the_old_menu() {
         use Do::*;
         let mut s = Keys::default();
-        let mut press = |down, was| s.press(VK_LWIN, down, was, || false, || true);
+        let mut press = |down, was| s.press(VK_LWIN, down, was, || false, || true, || false);
         // The press was not heard.
         assert_eq!(press(false, true), Hush);
         assert_eq!((press(true, false), press(false, true)), (Pass, Open));
         // Win+L: the releases stayed on the lock screen; the next single press opens it again.
         assert_eq!(press(true, false), Pass);
-        assert_eq!(s.press(VIRTUAL_KEY(0x4C), true, false, || false, || true), Pass);
-        let mut press = |down, was| s.press(VK_LWIN, down, was, || false, || true);
+        assert_eq!(s.press(VIRTUAL_KEY(0x4C), true, false, || false, || true, || false), Pass);
+        let mut press = |down, was| s.press(VK_LWIN, down, was, || false, || true, || false);
         assert_eq!((press(true, false), press(false, true)), (Pass, Open));
         // Rapid presses.
         for _ in 0..50 {
             assert_eq!((press(true, false), press(false, true)), (Pass, Open));
         }
+    }
+
+    #[test]
+    fn screenshot_keys_are_taken_only_on_their_own() {
+        use Do::*;
+        // Held down it takes one picture; the next press takes another.
+        let once = [(VK_SNAPSHOT, true), (VK_SNAPSHOT, true), (VK_SNAPSHOT, false)];
+        assert_eq!(play(&[once, once].concat(), false, true), [Shoot, Eat, Eat, Shoot, Eat, Eat]);
+        // Win+Shift+S in either order; the menu does not open when Win is let go.
+        for [a, b] in [[VK_LWIN, VK_SHIFT], [VK_SHIFT, VK_RWIN]] {
+            assert_eq!(play(&[(a, true), (b, true), (VK_S, true), (VK_S, true), (VK_S, false), (b, false), (a, false)], false, true), [Pass, Pass, Shoot, Eat, Eat, Pass, Pass]);
+        }
+        // Windows' own Alt, Win and Ctrl with Print Screen, and S as a letter or in other shortcuts.
+        for with in [VK_MENU, VK_LWIN, VK_CONTROL, VK_SHIFT] {
+            assert_eq!(play(&[(with, true), (VK_SNAPSHOT, true), (VK_SNAPSHOT, false)], false, true), [Pass; 3]);
+            assert_eq!(play(&[(with, true), (VK_S, true), (VK_S, false)], false, true), [Pass; 3]);
+        }
+        assert_eq!(play(&[(VK_CONTROL, true), (VK_LWIN, true), (VK_SHIFT, true), (VK_S, true)], false, true), [Pass; 4]);
     }
 
     #[test]

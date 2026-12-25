@@ -1,6 +1,7 @@
 //! Taking screenshots and the latest one.
 
 use super::*;
+use crate::options::{self, Opt};
 use crate::shot::{self, What};
 use crate::{editor, ocr, picker, sides};
 use windows::Win32::UI::WindowsAndMessaging::{ASFW_ANY, AllowSetForegroundWindow, SetWindowDisplayAffinity, WDA_EXCLUDEFROMCAPTURE, WDA_NONE};
@@ -129,12 +130,21 @@ struct Button {
     act: Act,
 }
 
+/// The key that takes an area.
+fn area_key(s: &Scene) -> &'static str {
+    match s.shot_key {
+        _ if options::on(Opt::ShotKeys) => "Print Screen",
+        true => "Ctrl + Print Screen",
+        false => "",
+    }
+}
+
 /// With several screens each gets its own button in the middle row.
 fn shoots(s: &Scene) -> Vec<Button> {
     let n = s.screen_list.len();
     let rows = if n > 1 { 4 } else { 3 };
     let button = |at, icon, name: &str, note, act| Button { at, icon, name: name.into(), note, act };
-    let mut all = vec![button(shoot_button(0, rows), '\u{E7A8}', i18n::t("perch.pages.shot.area_or_window"), if s.shot_key { "Ctrl + Print Screen" } else { "" }, Act::Shoot(What::Area))];
+    let mut all = vec![button(shoot_button(0, rows), '\u{E7A8}', i18n::t("perch.pages.shot.area_or_window"), area_key(s), Act::Shoot(What::Area))];
     let key = if s.color_key { "Ctrl + Shift + Print Screen" } else { "" };
     all.push(button(shoot_button(rows - 1, rows), '\u{EF3C}', i18n::t("perch.pages.shot.pick_colour"), key, Act::PickColor));
     let row = shoot_button(1, rows);

@@ -132,3 +132,71 @@ pub(super) fn raw_key(lp: LPARAM) -> Option<(VIRTUAL_KEY, bool)> {
         keyboard.then(|| (VIRTUAL_KEY(raw.data.keyboard.VKey), raw.data.keyboard.Flags & 1 == 0))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use view::{CANVAS_H, CANVAS_W};
+
+    /// The perch itself on a hidden desktop, opening and closing for real, without its services.
+    #[test]
+    #[ignore = "opens a hidden desktop"]
+    fn clicks_beside_a_moving_perch_are_not_its_own() {
+        use windows::Win32::System::StationsAndDesktops::{CreateDesktopW, DESKTOP_CONTROL_FLAGS, SetThreadDesktop};
+        use windows::Win32::System::WinRT::{RO_INIT_SINGLETHREADED, RoInitialize};
+        let run = || unsafe {
+            let desk = CreateDesktopW(w!("WinPerchClickTest"), None, None, DESKTOP_CONTROL_FLAGS(0), 0x1000_0000, None).unwrap();
+            SetThreadDesktop(desk).unwrap();
+            RoInitialize(RO_INIT_SINGLETHREADED).unwrap();
+            let _queue = window::glass_queue().unwrap();
+            let hwnd = CreateWindowExW(WS_EX_NOACTIVATE | WS_EX_NOREDIRECTIONBITMAP, w!("STATIC"), None, WS_POPUP, 0, 0, 10, 10, None, None, None, None).unwrap();
+            let (tx, news) = channel();
+            let wires = Wires { media: channel().0, audio: channel().0, bright: channel().0, radio: channel().0, clip: channel().0, notes: channel().0, badges: channel().0, stats: channel().0 };
+            let mut app = App::with(hwnd, None, Outbox { tx, hwnd: hwnd.0 as isize }, news, wires);
+            (app.off, app.scene.view, app.base) = (false, View::Rest, View::Rest);
+            app.lay_out();
+            assert!(app.gfx.is_some());
+            let caught = |app: &App, x: f32, y: f32| {
+                let region = CreateRectRgn(0, 0, 0, 0);
+                assert_ne!(GetWindowRgn(app.hwnd, region), RGN_ERROR);
+                let inside = PtInRegion(region, (x * app.scale) as i32, (y * app.scale) as i32).as_bool();
+                let _ = DeleteObject(region.into());
+                inside
+            };
+            let click = |app: &mut App, x: f32, y: f32| {
+                let (x, y) = ((x * app.scale) as i32, (y * app.scale) as i32);
+                app.on_message(WM_LBUTTONDOWN, WPARAM(0), LPARAM((x | y << 16) as isize));
+            };
+            // Runs the motion to its end; the body must be inside the region on every frame.
+            let settle = |app: &mut App, each: &dyn Fn(&mut App)| {
+                let mut frames = 0;
+                while app.moving && frames < 2000 {
+                    app.frame();
+                    let r = view::reach(&[app.body()]);
+                    assert!(caught(app, r.x + 1.0, 0.0) && caught(app, r.x + r.w - 1.0, 0.0) && caught(app, CANVAS_W / 2.0, r.h - 1.0));
+                    assert!(!caught(app, CANVAS_W / 2.0, CANVAS_H - 2.0) && !caught(app, 2.0, 2.0));
+                    each(app);
+                    frames += 1;
+                }
+                assert!(!app.moving);
+                frames
+            };
+            let middle = CANVAS_W / 2.0;
+            app.show(View::Home);
+            let opening = settle(&mut app, &|_| {});
+            assert!(caught(&app, middle, 150.0));
+            app.close(false);
+            let closing = settle(&mut app, &|app| {
+                click(app, middle, 150.0);
+                assert!(app.scene.view == View::Rest);
+            });
+            assert!(!sys::animated() || opening > 5 && closing > 5, "{opening} {closing}");
+            assert!(!caught(&app, middle, 60.0) && caught(&app, middle, 10.0));
+            click(&mut app, middle, 10.0);
+            assert!(app.scene.view.is_page());
+            // Its end belongs to a real perch: tray icon, conversions.
+            std::mem::forget(app);
+        };
+        std::thread::spawn(run).join().unwrap();
+    }
+}

@@ -57,6 +57,11 @@ pub fn open(path: PathBuf, out: Outbox) {
     });
 }
 
+/// Is one open in this process?
+pub fn is_open() -> bool {
+    OPEN.load(Ordering::SeqCst)
+}
+
 struct Editor {
     hwnd: HWND,
     gfx: Option<Gfx>,
