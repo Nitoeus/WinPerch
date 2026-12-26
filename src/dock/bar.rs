@@ -82,9 +82,20 @@ pub fn canvas_px(scale: f32) -> i32 {
     (CANVAS_H * scale).round() as i32
 }
 
+/// Height of the shadow's window in pixels.
+pub fn shadow_px(scale: f32) -> i32 {
+    (SHADOW_H * scale).round() as i32
+}
+
+/// First row of pixels of a bar touching the bottom edge. The room for windows ends right above it.
+pub fn top_px(scale: f32) -> i32 {
+    canvas_px(scale) - (BAR_H * scale).round() as i32
+}
+
 /// A bar touching the bottom edge goes this far beyond it: the last pixel must not stay half covered.
 const BEYOND: f32 = 1.0;
-const PAD: f32 = 6.0;/// The bar's shadow window takes this much room at the bottom of the screen.
+const PAD: f32 = 6.0;
+/// The bar's shadow window takes this much room at the bottom of the screen.
 pub const SHADOW_H: f32 = GAP + BAR_H + SWELL + shadow::REACH;
 /// Room opened around the menu and panel for their shadows.
 pub const AROUND: f32 = shadow::REACH;
@@ -289,14 +300,19 @@ fn bar_now(s: &Scene, l: &Layout, m: &Motion) -> Rect {
     Rect::new(l.bar.x + (l.bar.w - w) / 2.0, s.style.bar_y() - swell + (BAR_H + s.style.gap() + SWELL) * m.tuck.value, w, BAR_H + swell)
 }
 
-/// What the bar covers: its position, and beyond the screen if it touches the bottom edge.
-fn ground(style: DockStyle, bar: Rect) -> Rect {
-    Rect { h: bar.h + if style.gap() == 0.0 { BEYOND } else { 0.0 }, ..bar }
+/// What the bar covers: its position. If it touches the bottom edge, from a whole pixel to beyond the screen:
+/// a half covered row would show the desktop between the bar and the window above it.
+fn ground(style: DockStyle, bar: Rect, scale: f32) -> Rect {
+    if style.gap() != 0.0 {
+        return bar;
+    }
+    let up = style.bar_y() - top_px(scale) as f32 / scale;
+    Rect { y: bar.y - up, h: bar.h + up + BEYOND, ..bar }
 }
 
 /// Shadow of the bar, with its place on the canvas; fades while hiding.
-pub fn cast(s: &Scene, l: &Layout, m: &Motion) -> Cast {
-    Cast { body: ground(s.style, bar_now(s, l, m)), radius: s.style.radius(), shoulder: 0.0, strength: 1.0 - m.tuck.value.clamp(0.0, 1.0) }
+pub fn cast(s: &Scene, l: &Layout, m: &Motion, scale: f32) -> Cast {
+    Cast { body: ground(s.style, bar_now(s, l, m), scale), radius: s.style.radius(), shoulder: 0.0, strength: 1.0 - m.tuck.value.clamp(0.0, 1.0) }
 }
 
 pub fn draw(g: &mut Gfx, s: &Scene, l: &Layout, m: &Motion) {
@@ -316,7 +332,7 @@ pub fn draw(g: &mut Gfx, s: &Scene, l: &Layout, m: &Motion) {
         g.alpha = 1.0;
         g.pop_clip();
     }
-    let all = ground(s.style, bar);
+    let all = ground(s.style, bar, g.scale());
     g.body(all, radius, 0.0, theme::glass(t));
     g.push_clip(all, radius);
     let mut split = None;
@@ -513,24 +529,29 @@ mod tests {
     }
 
     #[test]
-    fn a_bar_at_the_edge_covers_the_last_pixel_at_every_size() {
+    fn a_bar_at_the_edge_covers_whole_pixels_at_every_size() {
         for dpi in [96, 120, 144, 168, 192, 240, 288] {
             for size in 80..=180 {
                 let scale = dpi as f32 / 96.0 * (size as f32 / 100.0);
                 for style in [DockStyle::Docked, DockStyle::Full] {
-                    let r = ground(style, lay(1920.0, 5, &[], style).bar);
+                    let r = ground(style, lay(1920.0, 5, &[], style).bar, scale);
                     assert!((r.y + r.h) * scale >= canvas_px(scale) as f32, "{style:?} {dpi} {size}");
+                    let top = r.y * scale;
+                    assert!((top - top.round()).abs() < 0.01, "{style:?} {dpi} {size}: {top}");
                 }
+                // Windows end where a full bar begins.
+                let room = canvas_px(scale) - (DockStyle::Full.reserved() * scale).round() as i32;
+                assert_eq!(room, top_px(scale));
             }
         }
         let bar = lay(1920.0, 5, &[], DockStyle::Floating).bar;
-        assert_eq!(ground(DockStyle::Floating, bar).h, bar.h);
+        assert_eq!(ground(DockStyle::Floating, bar, 1.2).h, bar.h);
     }
 
     /// Whole, just above whole and half pixels.
     #[test]
     #[ignore = "draws with the graphics card"]
-    fn the_last_line_is_drawn_like_the_rest() {
+    fn the_first_and_last_lines_are_drawn_like_the_rest() {
         unsafe { windows::Win32::System::WinRT::RoInitialize(windows::Win32::System::WinRT::RO_INIT_SINGLETHREADED) }.unwrap();
         for scale in [1.0, 1.2, 1.1 * 1.25, 1.1 * 1.75, 1.2 * 1.5] {
             for style in [DockStyle::Docked, DockStyle::Full] {
@@ -544,6 +565,8 @@ mod tests {
                 let x = ((l.split - 6.0) * scale) as usize;
                 let at = |up: usize| px[((h - up) * w + x) * 4 + 3];
                 assert!(at(1) > 0 && at(1).abs_diff(at(4)) <= 1, "{style:?} {scale}: {} {}", at(1), at(4));
+                let first = h - top_px(scale) as usize;
+                assert!(at(first).abs_diff(at(first - 4)) <= 1 && at(first + 1) <= 1, "{style:?} {scale}: {} {}", at(first), at(first + 1));
             }
         }
     }
@@ -566,7 +589,7 @@ mod tests {
         let mut m = Motion::new();
         m.width.snap(l.bar.w);
         snapshot(&format!("{name}{}", if s.facts.dark { "" } else { "-light" }), W, CANVAS_H, |g| {
-            g.shadow(&cast(s, &l, &m));
+            g.shadow(&cast(s, &l, &m, g.scale()));
             draw(g, s, &l, &m);
         });
     }

@@ -68,6 +68,7 @@ thread_local! {
     static WINDOWS_TOLD: Cell<bool> = const { Cell::new(false) };
     static ASKS: Cell<bool> = const { Cell::new(false) };
     static STAYS: Cell<bool> = const { Cell::new(false) };
+    static HEARS: Cell<bool> = const { Cell::new(false) };
 }
 
 /// While on, closing the window only tells the program (`WM_CLOSE`): there is something unsaved to ask about.
@@ -78,6 +79,11 @@ pub fn ask_before_closing(on: bool) {
 /// Alt+F4 and other programs cannot close this thread's window; only a `WM_CLOSE` with `OURS` does.
 pub fn refuse_closing() {
     STAYS.set(true);
+}
+
+/// Alt+F4 does not close this thread's window but only tells the program (`WM_SYSCOMMAND`).
+pub fn hear_alt_f4() {
+    HEARS.set(true);
 }
 
 pub fn run(class: PCWSTR, make: impl FnOnce(HWND) -> Result<Box<dyn Program>>) -> Result<()> {
@@ -163,6 +169,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
             WM_QUERYENDSESSION if ASKS.get() => return LRESULT(0),
             WM_CLOSE if STAYS.get() && wp.0 != OURS => return LRESULT(0),
             WM_CLOSE if ASKS.get() => {}
+            WM_SYSCOMMAND if HEARS.get() && wp.0 & 0xFFF0 == SC_CLOSE as usize => {}
             WM_DESTROY => {
                 PostQuitMessage(0);
                 return LRESULT(0);
@@ -339,6 +346,47 @@ mod tests {
         .join()
         .unwrap();
         mover.join().unwrap();
+    }
+
+    /// Runs on its own hidden desktop.
+    #[test]
+    #[ignore = "opens a hidden desktop"]
+    fn alt_f4_is_told_and_closes_nothing() {
+        use windows::Win32::System::StationsAndDesktops::{CreateDesktopW, DESKTOP_CONTROL_FLAGS, SetThreadDesktop};
+        struct Told(std::rc::Rc<Cell<u32>>);
+        impl Program for Told {
+            fn moving(&self) -> bool {
+                false
+            }
+            fn frame(&mut self) {}
+            fn on_message(&mut self, msg: u32, _: WPARAM, _: LPARAM) {
+                self.0.set(self.0.get() + (msg == WM_SYSCOMMAND) as u32);
+            }
+        }
+        let alt_f4 = |hears: bool| {
+            std::thread::spawn(move || unsafe {
+                SetThreadDesktop(CreateDesktopW(w!("WinPerchAltTest"), None, None, DESKTOP_CONTROL_FLAGS(0), 0x1000_0000, None).unwrap()).unwrap();
+                let told = std::rc::Rc::new(Cell::new(0));
+                let mut there = false;
+                run(w!("WinPerch.AltTest"), |hwnd| {
+                    if hears {
+                        hear_alt_f4();
+                    }
+                    PROGRAM.set(Some(Box::new(Told(told.clone()))));
+                    SendMessageW(hwnd, WM_SYSCOMMAND, Some(WPARAM(SC_CLOSE as usize)), None);
+                    there = IsWindow(Some(hwnd)).as_bool();
+                    // A quit from elsewhere still works.
+                    let _ = PostMessageW(Some(hwnd), WM_CLOSE, WPARAM(0), LPARAM(0));
+                    Ok(Box::new(Told(told.clone())))
+                })
+                .unwrap();
+                (there, told.get())
+            })
+            .join()
+            .unwrap()
+        };
+        assert_eq!(alt_f4(true), (true, 1));
+        assert_eq!(alt_f4(false), (false, 0));
     }
 
     #[test]

@@ -9,12 +9,17 @@ impl App {
     }
 
     pub(super) fn cursor_inside(&self) -> bool {
+        self.cursor_over(&view::shape(&self.scene))
+    }
+
+    /// Is the cursor over a body of this shape?
+    pub(super) fn cursor_over(&self, k: &Shape) -> bool {
         let mut p = POINT::default();
         unsafe {
             let _ = GetCursorPos(&mut p);
             let _ = ScreenToClient(self.hwnd, &mut p);
         }
-        let mut r = view::hot(&self.scene);
+        let mut r = view::hot_of(k);
         if r.h > 60.0 {
             r = crate::gfx::Rect::new(r.x - 10.0, r.y, r.w + 20.0, r.h + 10.0);
         }
@@ -139,13 +144,11 @@ mod tests {
     use view::{CANVAS_H, CANVAS_W};
 
     /// The perch itself on a hidden desktop, opening and closing for real, without its services.
-    #[test]
-    #[ignore = "opens a hidden desktop"]
-    fn clicks_beside_a_moving_perch_are_not_its_own() {
+    fn on_a_hidden_desktop(name: &'static str, test: impl FnOnce(&mut App) + Send + 'static) {
         use windows::Win32::System::StationsAndDesktops::{CreateDesktopW, DESKTOP_CONTROL_FLAGS, SetThreadDesktop};
         use windows::Win32::System::WinRT::{RO_INIT_SINGLETHREADED, RoInitialize};
-        let run = || unsafe {
-            let desk = CreateDesktopW(w!("WinPerchClickTest"), None, None, DESKTOP_CONTROL_FLAGS(0), 0x1000_0000, None).unwrap();
+        let run = move || unsafe {
+            let desk = CreateDesktopW(&windows::core::HSTRING::from(name), None, None, DESKTOP_CONTROL_FLAGS(0), 0x1000_0000, None).unwrap();
             SetThreadDesktop(desk).unwrap();
             RoInitialize(RO_INIT_SINGLETHREADED).unwrap();
             let _queue = window::glass_queue().unwrap();
@@ -156,6 +159,80 @@ mod tests {
             (app.off, app.scene.view, app.base) = (false, View::Rest, View::Rest);
             app.lay_out();
             assert!(app.gfx.is_some());
+            test(&mut app);
+            // Its end belongs to a real perch: tray icon, conversions.
+            std::mem::forget(app);
+        };
+        std::thread::spawn(run).join().unwrap();
+    }
+
+    #[test]
+    #[ignore = "opens a hidden desktop"]
+    fn a_page_opened_away_from_the_cursor_waits_for_it() {
+        on_a_hidden_desktop("WinPerchPageTest", |app| {
+            // The window moves instead of the user's cursor.
+            let put = |app: &App, x: f32, y: f32| unsafe {
+                let mut p = POINT::default();
+                let _ = GetCursorPos(&mut p);
+                SetWindowPos(app.hwnd, None, p.x - (x * app.scale) as i32, p.y - (y * app.scale) as i32, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE).unwrap();
+            };
+            // `low`: on the first page, but below the end of the update page.
+            let (inside, low, outside) = ((CANVAS_W / 2.0, 60.0), (CANVAS_W / 2.0, 250.0), (CANVAS_W / 2.0, CANVAS_H + 200.0));
+            let open = |app: &mut App, at: (f32, f32)| {
+                app.show(View::Controls);
+                put(app, at.0, at.1);
+                app.press(Act::Page(View::Update), 0.0);
+            };
+            let ticks = |app: &mut App, n: u8| (0..n).for_each(|_| app.on_timer(T_CLOSE));
+
+            open(app, low);
+            ticks(app, HOLD);
+            assert!(app.scene.view == View::Update);
+            // The cursor never came.
+            ticks(app, 2);
+            assert!(app.scene.view == View::Rest);
+
+            // It came and left again.
+            open(app, low);
+            ticks(app, 5);
+            put(app, inside.0, inside.1);
+            ticks(app, 5);
+            assert!(app.scene.view == View::Update);
+            put(app, outside.0, outside.1);
+            ticks(app, 2);
+            assert!(app.scene.view == View::Rest);
+
+            // Opened under the cursor: closes at once when it leaves.
+            open(app, inside);
+            put(app, outside.0, outside.1);
+            ticks(app, 2);
+            assert!(app.scene.view == View::Rest);
+
+            // The last row is deleted: the list ends above the cursor, but it stays a while.
+            app.scene.clips = (0..view::ROWS).map(|i| crate::clips::tests::note(&i.to_string())).collect();
+            app.show(View::Clips);
+            put(app, CANVAS_W / 2.0, view::shape(&app.scene).h - 6.0);
+            app.scene.clips.pop();
+            app.list_changed();
+            assert!(!app.cursor_inside());
+            ticks(app, SHRUNK);
+            assert!(app.scene.view == View::Clips);
+            ticks(app, 2);
+            assert!(app.scene.view == View::Rest);
+
+            // Alt+F4 closes the page; with none open it does nothing.
+            open(app, inside);
+            for _ in 0..2 {
+                app.on_message(WM_SYSCOMMAND, WPARAM(SC_CLOSE as usize), LPARAM(0));
+                assert!(app.scene.view == View::Rest);
+            }
+        });
+    }
+
+    #[test]
+    #[ignore = "opens a hidden desktop"]
+    fn clicks_beside_a_moving_perch_are_not_its_own() {
+        on_a_hidden_desktop("WinPerchClickTest", |app| unsafe {
             let caught = |app: &App, x: f32, y: f32| {
                 let region = CreateRectRgn(0, 0, 0, 0);
                 assert_ne!(GetWindowRgn(app.hwnd, region), RGN_ERROR);
@@ -183,20 +260,17 @@ mod tests {
             };
             let middle = CANVAS_W / 2.0;
             app.show(View::Home);
-            let opening = settle(&mut app, &|_| {});
-            assert!(caught(&app, middle, 150.0));
+            let opening = settle(app, &|_| {});
+            assert!(caught(app, middle, 150.0));
             app.close(false);
-            let closing = settle(&mut app, &|app| {
+            let closing = settle(app, &|app| {
                 click(app, middle, 150.0);
                 assert!(app.scene.view == View::Rest);
             });
             assert!(!sys::animated() || opening > 5 && closing > 5, "{opening} {closing}");
-            assert!(!caught(&app, middle, 60.0) && caught(&app, middle, 10.0));
-            click(&mut app, middle, 10.0);
+            assert!(!caught(app, middle, 60.0) && caught(app, middle, 10.0));
+            click(app, middle, 10.0);
             assert!(app.scene.view.is_page());
-            // Its end belongs to a real perch: tray icon, conversions.
-            std::mem::forget(app);
-        };
-        std::thread::spawn(run).join().unwrap();
+        });
     }
 }

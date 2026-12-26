@@ -310,6 +310,10 @@ impl Gfx {
         self.glass.leave(ms)
     }
 
+    pub fn scale(&self) -> f32 {
+        self.scale
+    }
+
     pub fn begin(&mut self) {
         self.alpha = 1.0;
         self.wait();

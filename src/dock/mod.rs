@@ -371,7 +371,7 @@ impl Dock {
                     self.timer(T_LAYOUT, 1000);
                 }
             }
-            let low = (SHADOW_H * self.scale).round() as i32;
+            let low = shadow_px(self.scale);
             self.shadow.place(self.hwnd, m.left, m.bottom - low, w, low, self.scale);
             let foot = m.bottom - ((self.scene.style.gap() + BAR_H) * self.scale).round() as i32;
             self.wave.place(self.hwnd, m.left, foot, w, self.scale);
@@ -594,9 +594,13 @@ impl Dock {
         }
         let bar_y = self.scene.style.bar_y();
         let gap = self.scene.style.gap();
-        let top = bar_y - if self.moving || self.scene.hover.is_some() { SWELL } else { 0.0 };
+        let top = match self.moving || self.scene.hover.is_some() {
+            true => px(bar_y - SWELL),
+            false if gap == 0.0 => top_px(self.scale),
+            false => px(bar_y),
+        };
         unsafe {
-            let region = CreateRectRgn(px(x), px(top), px(x + w), canvas_px(self.scale));
+            let region = CreateRectRgn(px(x), top, px(x + w), canvas_px(self.scale));
             let open = |x: f32, y: f32, w: f32, h: f32| {
                 let part = CreateRectRgn(px(x), px(y), px(x + w), px(y + h));
                 CombineRgn(Some(region), Some(region), Some(part), RGN_OR);
@@ -911,8 +915,9 @@ impl Program for Dock {
         let l = self.layout();
         let mut done = Ok(());
         if let Some(g) = &mut self.gfx {
-            let mut c = cast(&self.scene, &l, &self.motion);
-            c.body.y -= CANVAS_H - SHADOW_H;
+            let mut c = cast(&self.scene, &l, &self.motion, self.scale);
+            // Both windows end at the bottom edge, each a whole number of pixels high.
+            c.body.y -= (canvas_px(self.scale) - shadow_px(self.scale)) as f32 / self.scale;
             self.shadow.draw(c);
             self.flow.begin(self.scene.facts.dark);
             self.wave.fit(l.bar, self.scene.style.radius(), &theme::theme(self.scene.facts.dark));

@@ -1,5 +1,21 @@
 # Changelog · Sürüm geçmişi
 
+## WinPerch 1.2.4
+
+### English
+
+- **Fixed:** the update page opened from Settings closed at once. A page opened by a button in the Perch now waits about 10 seconds for the cursor
+- **Fixed:** at some dock sizes a line one pixel high stayed open between a maximised window and a full or docked dock
+- **Fixed:** Alt+F4 while a Perch page was in use closed all of WinPerch. It now closes only the page
+- **Fixed:** deleting the last row of a list in the Perch could close the page, because the list became shorter than where the cursor was
+
+### Türkçe
+
+- **Düzeltildi:** Ayarlar'dan açılan güncelleme ekranı hemen kapanıyordu. Perch'te bir düğmeyle açılan sayfa artık fareyi yaklaşık 10 saniye bekler
+- **Düzeltildi:** bazı dock boyutlarında büyütülmüş pencereyle tam ya da yapışık dock arasında bir piksellik açıklık kalıyordu
+- **Düzeltildi:** bir Perch sayfası kullanılırken Alt+F4 WinPerch'in tamamını kapatıyordu. Artık yalnızca sayfayı kapatır
+- **Düzeltildi:** Perch'te bir listenin son satırı silinince sayfa kapanabiliyordu, çünkü liste kısalıp farenin üstünde kalıyordu
+
 ## WinPerch 1.2.3
 
 ### English

@@ -82,6 +82,8 @@ const VOLUME_STEP: f32 = 0.02;
 const LOW_BATTERY: u8 = 20;
 /// About 10 seconds in 180 ms ticks.
 const HOLD: u8 = 55;
+/// About 3 seconds: a page became smaller under the cursor.
+const SHRUNK: u8 = 16;
 const REMINDER_MS: u32 = 10_000;
 /// Summary shown after returning from full screen.
 const SUMMARY_MS: u32 = 5000;
@@ -348,6 +350,7 @@ impl App {
     }
 
     fn start(&mut self) {
+        window::hear_alt_f4();
         unsafe {
             self.lay_out();
             // Shortcuts, clipboard and the icon are only on the main perch.
@@ -471,6 +474,11 @@ impl App {
     fn animate(&mut self) {
         let k = view::shape(&self.scene);
         if (k.w, k.h) != (self.w.target, self.h.target) {
+            // The last row was deleted: the page must not close because the cursor is now below it.
+            let before = Shape { w: self.w.target, h: self.h.target, ..k };
+            if self.hold == 0 && self.scene.view.is_page() && !self.scene.typing() && self.cursor_over(&before) && !self.cursor_inside() {
+                self.hold = SHRUNK;
+            }
             // Opens with a slight bounce; closes sooner and without one.
             let grows = k.w * k.h > self.w.value * self.h.value;
             let (seconds, w, h) = if grows { (0.40, 0.80, 0.86) } else { (0.30, 1.0, 1.0) };
@@ -502,6 +510,7 @@ impl App {
         if before == v {
             return self.animate();
         }
+        let inside = self.cursor_inside();
         if let Some(p) = pages::of(before) {
             p.closed(self);
         }
@@ -512,7 +521,8 @@ impl App {
         self.scene.hover = None;
         self.scene.top = 0;
         self.drag = None;
-        self.hold = 0;
+        // The page before may have been larger, with the button that opened this one below its end.
+        self.hold = if inside && v.is_page() && !v.types() && !self.cursor_inside() { HOLD } else { 0 };
         let open = |v: View| v.is_page();
         // Open views share the same heading; it must not fade and reappear when switching.
         if !(open(before) && open(v)) {
@@ -935,6 +945,8 @@ impl Program for App {
             WM_CHAR if self.scene.typing() => self.on_char(wp.0 as u32),
             WM_ACTIVATE if wp.0 & 0xffff == WA_INACTIVE as usize && self.scene.view.types() && !self.pinned => self.close(false),
             WM_ACTIVATE if wp.0 & 0xffff == WA_INACTIVE as usize && self.scene.typing() && !self.pinned => self.end_hex(),
+            // Alt+F4 closes the open page, not WinPerch.
+            WM_SYSCOMMAND if self.scene.view.is_page() => self.close(true),
             WM_CLIPBOARDUPDATE => drop(self.clip_tx.send(clips::Cmd::Read)),
             WM_HOTKEY => match wp.0 as i32 {
                 K_SEARCH if self.scene.view == View::Search => self.close(true),

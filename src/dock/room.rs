@@ -34,6 +34,7 @@ pub struct Room {
     old: Vec<i32>,
     given: usize,
 }
+
 impl Room {
     /// Screen or size changed: everything is tried from scratch. `line`: top of the strip now asked for; None while the
     /// dock hides by itself.
@@ -106,6 +107,7 @@ mod tests {
         r.renew(None);
         assert!(r.old().is_empty());
     }
+
     /// Two docks, each fix breaking the other's area.
     #[test]
     fn two_docks_do_not_fight_forever() {

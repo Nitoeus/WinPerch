@@ -44,7 +44,8 @@ fn grown(r: RECT, screen: RECT, old: &[i32], limit: i32) -> Option<i32> {
     old.contains(&(r.bottom - edge)).then_some(limit + edge)
 }
 
-impl Fit {    /// Can this window be touched now?
+impl Fit {
+    /// Can this window be touched now?
     fn may(&mut self, h: isize, now: Instant) -> bool {
         let (last, n) = self.asked.get(&h).copied().unwrap_or((now, 0));
         let since = now.duration_since(last);

@@ -407,7 +407,10 @@ pub fn body_y(v: View) -> f32 {
 
 /// Area catching the mouse. Reaches the top edge: pushing the cursor to the top is enough.
 pub fn hot(s: &Scene) -> Rect {
-    let k = shape(s);
+    hot_of(&shape(s))
+}
+
+pub fn hot_of(k: &Shape) -> Rect {
     Rect::new((CANVAS_W - k.w) / 2.0, 0.0, k.w, (k.y + k.h).max(1.0))
 }
 
