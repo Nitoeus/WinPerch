@@ -1,5 +1,15 @@
 # Changelog · Sürüm geçmişi
 
+## WinPerch 1.2.3
+
+### English
+
+- **Fixed:** at some dock sizes a line one pixel high stayed open under a full or docked dock
+
+### Türkçe
+
+- **Düzeltildi:** bazı dock boyutlarında tam ve yapışık dock'un altında bir piksellik açıklık kalıyordu
+
 ## WinPerch 1.2.2
 
 ### English

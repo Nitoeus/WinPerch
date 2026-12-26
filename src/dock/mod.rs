@@ -343,7 +343,7 @@ impl Dock {
             // A normal menu fits the screen; a long one shortens itself to the screen. The empty top of the
             // canvas may overflow.
             self.scale = (dx as f32 / 96.0 * size::factor(size::DOCK)).min((m.bottom - m.top) as f32 / bar::USUAL_H);
-            let (w, h) = (m.right - m.left, (CANVAS_H * self.scale).ceil() as i32);
+            let (w, h) = (m.right - m.left, canvas_px(self.scale));
             self.width = w as f32 / self.scale;
             let _ = SetWindowPos(self.hwnd, Some(HWND_TOPMOST), m.left, m.bottom - h, w, h, SWP_NOACTIVATE);
             if reserve {
@@ -371,7 +371,7 @@ impl Dock {
                     self.timer(T_LAYOUT, 1000);
                 }
             }
-            let low = (SHADOW_H * self.scale).ceil() as i32;
+            let low = (SHADOW_H * self.scale).round() as i32;
             self.shadow.place(self.hwnd, m.left, m.bottom - low, w, low, self.scale);
             let foot = m.bottom - ((self.scene.style.gap() + BAR_H) * self.scale).round() as i32;
             self.wave.place(self.hwnd, m.left, foot, w, self.scale);
@@ -588,7 +588,7 @@ impl Dock {
         let x = (self.width - w) / 2.0;
         if self.tucked() && !self.moving {
             // A thin strip stays at the bottom edge: it catches the cursor and leaves room for windows.
-            let bottom = (CANVAS_H * self.scale).ceil() as i32;
+            let bottom = canvas_px(self.scale);
             unsafe { SetWindowRgn(self.hwnd, Some(CreateRectRgn(px(x), bottom - 2, px(x + w), bottom)), false) };
             return;
         }
@@ -596,7 +596,7 @@ impl Dock {
         let gap = self.scene.style.gap();
         let top = bar_y - if self.moving || self.scene.hover.is_some() { SWELL } else { 0.0 };
         unsafe {
-            let region = CreateRectRgn(px(x), px(top), px(x + w), px(CANVAS_H));
+            let region = CreateRectRgn(px(x), px(top), px(x + w), canvas_px(self.scale));
             let open = |x: f32, y: f32, w: f32, h: f32| {
                 let part = CreateRectRgn(px(x), px(y), px(x + w), px(y + h));
                 CombineRgn(Some(region), Some(region), Some(part), RGN_OR);

@@ -75,8 +75,16 @@ impl DockStyle {
         }
     }
 }
-const PAD: f32 = 6.0;
-/// The bar's shadow window takes this much room at the bottom of the screen.
+
+/// Height of the dock's window in pixels. Everything that needs its bottom edge takes it from here: rounding it
+/// another way leaves a line open under the bar.
+pub fn canvas_px(scale: f32) -> i32 {
+    (CANVAS_H * scale).round() as i32
+}
+
+/// A bar touching the bottom edge goes this far beyond it: the last pixel must not stay half covered.
+const BEYOND: f32 = 1.0;
+const PAD: f32 = 6.0;/// The bar's shadow window takes this much room at the bottom of the screen.
 pub const SHADOW_H: f32 = GAP + BAR_H + SWELL + shadow::REACH;
 /// Room opened around the menu and panel for their shadows.
 pub const AROUND: f32 = shadow::REACH;
@@ -281,9 +289,14 @@ fn bar_now(s: &Scene, l: &Layout, m: &Motion) -> Rect {
     Rect::new(l.bar.x + (l.bar.w - w) / 2.0, s.style.bar_y() - swell + (BAR_H + s.style.gap() + SWELL) * m.tuck.value, w, BAR_H + swell)
 }
 
+/// What the bar covers: its position, and beyond the screen if it touches the bottom edge.
+fn ground(style: DockStyle, bar: Rect) -> Rect {
+    Rect { h: bar.h + if style.gap() == 0.0 { BEYOND } else { 0.0 }, ..bar }
+}
+
 /// Shadow of the bar, with its place on the canvas; fades while hiding.
 pub fn cast(s: &Scene, l: &Layout, m: &Motion) -> Cast {
-    Cast { body: bar_now(s, l, m), radius: s.style.radius(), shoulder: 0.0, strength: 1.0 - m.tuck.value.clamp(0.0, 1.0) }
+    Cast { body: ground(s.style, bar_now(s, l, m)), radius: s.style.radius(), shoulder: 0.0, strength: 1.0 - m.tuck.value.clamp(0.0, 1.0) }
 }
 
 pub fn draw(g: &mut Gfx, s: &Scene, l: &Layout, m: &Motion) {
@@ -303,8 +316,9 @@ pub fn draw(g: &mut Gfx, s: &Scene, l: &Layout, m: &Motion) {
         g.alpha = 1.0;
         g.pop_clip();
     }
-    g.body(bar, radius, 0.0, theme::glass(t));
-    g.push_clip(bar, radius);
+    let all = ground(s.style, bar);
+    g.body(all, radius, 0.0, theme::glass(t));
+    g.push_clip(all, radius);
     let mut split = None;
     for (i, (r, item)) in l.items.iter().filter(|(_, i)| !i.floats()).enumerate() {
         let look = m.looks.get(i);
@@ -498,8 +512,43 @@ mod tests {
         assert_eq!([0.0, at(0, 0.4), at(0, 0.6), at(1, 0.4), at(1, 0.6), at(2, 0.9), 1920.0].map(|x| insert_at(&s, &l, x)), [0, 0, 1, 1, 2, 2, 2]);
     }
 
-    const W: f32 = 880.0;
+    #[test]
+    fn a_bar_at_the_edge_covers_the_last_pixel_at_every_size() {
+        for dpi in [96, 120, 144, 168, 192, 240, 288] {
+            for size in 80..=180 {
+                let scale = dpi as f32 / 96.0 * (size as f32 / 100.0);
+                for style in [DockStyle::Docked, DockStyle::Full] {
+                    let r = ground(style, lay(1920.0, 5, &[], style).bar);
+                    assert!((r.y + r.h) * scale >= canvas_px(scale) as f32, "{style:?} {dpi} {size}");
+                }
+            }
+        }
+        let bar = lay(1920.0, 5, &[], DockStyle::Floating).bar;
+        assert_eq!(ground(DockStyle::Floating, bar).h, bar.h);
+    }
 
+    /// Whole, just above whole and half pixels.
+    #[test]
+    #[ignore = "draws with the graphics card"]
+    fn the_last_line_is_drawn_like_the_rest() {
+        unsafe { windows::Win32::System::WinRT::RoInitialize(windows::Win32::System::WinRT::RO_INIT_SINGLETHREADED) }.unwrap();
+        for scale in [1.0, 1.2, 1.1 * 1.25, 1.1 * 1.75, 1.2 * 1.5] {
+            for style in [DockStyle::Docked, DockStyle::Full] {
+                let s = Scene { style, ..scene(true, sample(0, 0, 0, 0, 0)) };
+                let l = layout(&s, W);
+                let mut m = Motion::new();
+                m.width.snap(l.bar.w);
+                let (w, h) = ((W * scale) as usize, canvas_px(scale) as usize);
+                let px = crate::theme::pixels(w as u32, h as u32, scale, |g| draw(g, &s, &l, &m));
+                // Between the last app and the buttons, where nothing but the glass is.
+                let x = ((l.split - 6.0) * scale) as usize;
+                let at = |up: usize| px[((h - up) * w + x) * 4 + 3];
+                assert!(at(1) > 0 && at(1).abs_diff(at(4)) <= 1, "{style:?} {scale}: {} {}", at(1), at(4));
+            }
+        }
+    }
+
+    const W: f32 = 880.0;
     fn scene(dark: bool, modules: Vec<Box<dyn Module>>) -> Scene {
         let apps = [("explorer.exe", 1), ("notepad.exe", 1), ("System32\\cmd.exe", 0), ("regedit.exe", 1), ("System32\\mspaint.exe", 0), ("System32\\taskmgr.exe", 2), ("System32\\charmap.exe", 0)]
             .iter()

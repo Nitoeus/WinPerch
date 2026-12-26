@@ -171,16 +171,9 @@ pub fn film(name: &str, w: f32, h: f32, shots: usize, a: impl Fn(&mut Gfx), b: i
 /// Writes the drawing as BMP into `target/screens` without showing a window.
 #[cfg(test)]
 pub fn snapshot(name: &str, w: f32, h: f32, paint: impl FnOnce(&mut Gfx)) {
-    use windows::Win32::UI::WindowsAndMessaging::*;
     const S: f32 = 1.5;
     let (pw, ph) = ((w * S) as u32, (h * S) as u32);
-    thread_local!(static QUEUE: windows::System::DispatcherQueueController = crate::window::glass_queue().unwrap());
-    QUEUE.with(|_| ());
-    let window = unsafe { CreateWindowExW(WS_EX_NOREDIRECTIONBITMAP, windows::core::w!("STATIC"), None, WS_POPUP, 0, 0, 10, 10, None, None, None, None) }.unwrap();
-    let mut g = Gfx::new(window, pw, ph, S).unwrap();
-    g.begin();
-    paint(&mut g);
-    let mut px = g.finish_to_pixels(pw, ph).unwrap();
+    let mut px = pixels(pw, ph, S, paint);
     // The glass is translucent: a sloped colour stands in for the desktop beneath it.
     for (i, p) in px.chunks_exact_mut(4).enumerate() {
         let down = (i as u32 / pw) as f32 / ph as f32;
@@ -199,7 +192,22 @@ pub fn snapshot(name: &str, w: f32, h: f32, paint: impl FnOnce(&mut Gfx)) {
     let dir = std::path::Path::new("target/screens");
     std::fs::create_dir_all(dir).unwrap();
     std::fs::write(dir.join(format!("{name}.bmp")), bmp).unwrap();
+}
+
+/// The drawing as pixels, without showing a window.
+#[cfg(test)]
+pub fn pixels(w: u32, h: u32, scale: f32, paint: impl FnOnce(&mut Gfx)) -> Vec<u8> {
+    use windows::Win32::UI::WindowsAndMessaging::*;
+    thread_local!(static QUEUE: windows::System::DispatcherQueueController = crate::window::glass_queue().unwrap());
+    QUEUE.with(|_| ());
+    let window = unsafe { CreateWindowExW(WS_EX_NOREDIRECTIONBITMAP, windows::core::w!("STATIC"), None, WS_POPUP, 0, 0, 10, 10, None, None, None, None) }.unwrap();
+    let mut g = Gfx::new(window, w, h, scale).unwrap();
+    g.begin();
+    paint(&mut g);
+    let px = g.finish_to_pixels(w, h).unwrap();
+    drop(g);
     unsafe { DestroyWindow(window) }.unwrap();
+    px
 }
 
 #[cfg(test)]
