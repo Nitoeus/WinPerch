@@ -570,6 +570,19 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
     }
 }
 
+/// Draws a menu into `target/screens`, in both themes, with row `hover` under the cursor.
+#[cfg(test)]
+pub fn snapshot(name: &str, rows: Vec<Row>, hover: usize) {
+    let mut m = Menu::new(rows);
+    (m.tall, m.hover) = (m.tallest(), Some(hover));
+    for dark in [true, false] {
+        theme::snapshot(&format!("{name}{}", if dark { "" } else { "-light" }), WIDTH.1 + 2.0 * AROUND, m.tall + 2.0 * AROUND, |g| {
+            m.w = m.measure(g);
+            m.draw(g, &theme::theme(dark));
+        });
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

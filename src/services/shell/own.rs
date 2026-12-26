@@ -2,7 +2,7 @@
 //! memory, and trouble in one does not reach the dock. The start menu, search and dock show them like any app.
 
 use crate::image::{self, Pixels};
-use crate::{i18n, log, sys};
+use crate::{commands, i18n, log, sys};
 use std::process::Command;
 use std::sync::Arc;
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
@@ -152,12 +152,15 @@ pub fn paint(path: &std::path::Path) {
     start(&[Own::Paint.option(), &path.to_string_lossy()]);
 }
 
-/// Opens one of these or anything else.
+/// Opens one of these, a command or anything else.
 pub fn launch(target: String) {
-    match Own::of_target(&target) {
-        Some(o) => start(&[o.option()]),
-        None => sys::open(target, false),
+    if let Some(o) = Own::of_target(&target) {
+        return start(&[o.option()]);
     }
+    if let (file, Some(options)) = commands::parts(&target) {
+        return sys::run(file.into(), options.into(), false);
+    }
+    sys::open(target, false);
 }
 
 /// Asks their windows to close; one with something unsaved asks the user first.

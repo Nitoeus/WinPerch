@@ -1,6 +1,8 @@
 //! Context menus: dock, app and folder menus.
 
+use super::system_menu::{TASKS, TASKS_ICON};
 use super::*;
+use crate::{actions, ending};
 
 impl Dock {
     /// Where the context menu goes: just above the bar. Without `item`, in line with the cursor.
@@ -28,8 +30,15 @@ impl Dock {
 
     /// Right click on an empty part of the dock.
     pub(super) fn settings_menu(&mut self) {
-        let rows = vec![Row::new(1, '\u{E713}', i18n::t("dock.menus.winperch_settings")), Row::new(3, '\u{E8D6}', i18n::t("perch.pages.settings.sound_bars")), Row::new(2, '\u{E771}', i18n::t("dock.menus.customise_the_start_menu"))];
+        let rows = vec![
+            Row::new(4, TASKS_ICON, i18n::t("perch.pages.stats.task_manager")).note("Ctrl+Shift+Esc"),
+            Row::line(),
+            Row::new(1, '\u{E713}', i18n::t("dock.menus.winperch_settings")),
+            Row::new(3, '\u{E8D6}', i18n::t("perch.pages.settings.sound_bars")),
+            Row::new(2, '\u{E771}', i18n::t("dock.menus.customise_the_start_menu")),
+        ];
         match popup::ask(self.hwnd, rows, self.above(None)) {
+            4 => open(TASKS),
             1 => window::tell(perch::CLASS, WM_SETTINGS, 0),
             2 => self.customise_menu(),
             3 => window::tell(perch::CLASS, WM_SETTINGS, 2),
@@ -71,6 +80,8 @@ impl Dock {
         const WINDOWS: usize = 10;
         const TAKE_OUT: usize = 4;
         const NEW_FOLDER: usize = 5;
+        const ADMIN: usize = 6;
+        const END: usize = 7;
         const FOLDERS: usize = 30;
         const JUMP: usize = 100;
         let folders: Vec<(String, String)> = self.scene.apps.iter().filter(|f| f.is_folder() && !f.full() && !f.inside.iter().any(|x| x.target == a.target)).take(JUMP - FOLDERS).map(|f| (f.target.clone(), f.name.clone())).collect();
@@ -94,6 +105,9 @@ impl Dock {
             rows.push(Row::line());
         }
         rows.push(if a.windows.is_empty() { Row::new(NEW, '\u{E8E5}', i18n::t("dock.menus.open")) } else { Row::new(NEW, '\u{E8A7}', i18n::t("dock.menus.new_window")) });
+        if actions::elevates(&a.target) {
+            rows.push(Row::new(ADMIN, '\u{E7EF}', i18n::t("dock.start.host.run_as_administrator")));
+        }
         rows.push(if a.pinned { Row::new(PIN, '\u{E77A}', i18n::t("dock.menus.unpin")) } else { Row::new(PIN, '\u{E718}', i18n::t("dock.menus.pin_to_dock")) });
         if inside {
             rows.push(Row::new(TAKE_OUT, '\u{E74A}', i18n::t("dock.menus.take_out_of_folder")));
@@ -104,11 +118,22 @@ impl Dock {
             rows.push(Row::line());
             rows.push(Row::new(CLOSE, '\u{E8BB}', if a.windows.len() == 1 { i18n::t("dock.menus.close") } else { i18n::t("dock.menus.close_all_windows") }));
         }
+        let processes = ending::processes(&a.windows);
+        if !processes.is_empty() {
+            // A second step instead of a question: what is not saved is lost.
+            let sure = vec![Row::title(i18n::t("dock.menus.unsaved_work_is_lost")), Row::new(END, '\u{E711}', i18n::t("dock.menus.end_now"))];
+            rows.push(Row::more('\u{E711}', i18n::t("dock.menus.end_task"), sure));
+        }
         let picked = popup::ask(self.hwnd, rows, self.above_app(&a.target));
         unsafe {
             match picked {
                 0 => {}
                 NEW => open(&a.target),
+                ADMIN => {
+                    let _ = AllowSetForegroundWindow(ASFW_ANY);
+                    actions::open_as_admin(a.target);
+                }
+                END => ending::end(&processes),
                 PIN => drop(self.wires.apps.send(if a.pinned { apps::Cmd::Unpin(a.target) } else { apps::Cmd::Pin(a.target) })),
                 TAKE_OUT => drop(self.wires.apps.send(apps::Cmd::TakeOut(a.target))),
                 NEW_FOLDER => drop(self.wires.apps.send(apps::Cmd::Put(a.target, None))),

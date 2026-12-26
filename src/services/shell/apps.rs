@@ -10,8 +10,8 @@ use crate::service::{News, Outbox, spawn};
 use crate::versions;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::Receiver;
-use std::sync::{Arc, Mutex};
+use std::sync::mpsc::{Receiver, Sender};
+use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use std::time::Duration;
 use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, PROPERTYKEY};
 use windows::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute};
@@ -89,6 +89,34 @@ pub enum Cmd {
     Ungroup(String),
 }
 
+/// The dock's line to its apps, and the targets pinned there; for the search, which can pin too.
+type Line = (Weak<Sender<Cmd>>, Vec<String>);
+static DOCK: Mutex<Line> = Mutex::new((Weak::new(), Vec::new()));
+
+fn dock() -> MutexGuard<'static, Line> {
+    DOCK.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Lets others pin for as long as the returned line is kept.
+pub fn share(tx: Sender<Cmd>) -> Arc<Sender<Cmd>> {
+    let line = Arc::new(tx);
+    dock().0 = Arc::downgrade(&line);
+    line
+}
+
+/// Is it on the dock? None if there is no dock.
+pub fn pinned(target: &str) -> Option<bool> {
+    let dock = dock();
+    dock.0.upgrade().map(|_| dock.1.iter().any(|t| t == target))
+}
+
+/// Asks the dock's apps for something; nothing happens without a dock.
+pub fn ask(cmd: Cmd) {
+    if let Some(tx) = dock().0.upgrade() {
+        let _ = tx.send(cmd);
+    }
+}
+
 static KNOWN_WINDOWS: Mutex<Vec<(Vec<String>, Vec<isize>)>> = Mutex::new(Vec::new());
 
 pub fn focus_or_open(id: &str) {
@@ -127,6 +155,7 @@ pub fn start(out: Outbox, rx: Receiver<Cmd>) {
                 crate::sys::write_safely(&pins_path(), &pins_text(&pins));
             }
             let flat = pins.targets();
+            dock().1.clone_from(&flat);
             links.retain(|(t, _)| flat.contains(t));
             for t in flat.iter().filter(|t| Path::new(t).parent() == Some(&links_dir())) {
                 if !links.iter().any(|(l, _)| l == t) {
@@ -378,7 +407,7 @@ fn on_taskbar(h: HWND) -> bool {
     }
 }
 
-fn class_of(h: HWND) -> String {
+pub fn class_of(h: HWND) -> String {
     let mut class = [0u16; 32];
     let n = unsafe { GetClassNameW(h, &mut class) } as usize;
     String::from_utf16_lossy(&class[..n])

@@ -12,7 +12,7 @@ use base::runtime::{i18n, keys, log, options, quiet, reg, service, supervisor, s
 use base::ui::{anim, blocks, checks, flow, focus, gfx, glass, glide, hue, image, input, measure, page, plate, popup, shadow, size, surface, theme, window};
 use dock::sides;
 use services::files::{clips, convert, drop, held, kept, marks, notes, ocr, office, picker, shot};
-use services::shell::{alarms, apps, badges, calc, defaults, desks, jump, own, pins, rates, recent, reminders, search, taskbar, tasks, tray, typo, units, versions};
+use services::shell::{actions, alarms, aliases, apps, badges, calc, commands, defaults, desks, ending, jump, own, pins, rates, recent, reminders, search, taskbar, tasks, tray, typo, units, versions};
 use services::system::{audio, bands, brightness, media, mixer, net, radios, spectrum, stats, update, web, wifi};
 
 fn main() {

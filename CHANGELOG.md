@@ -1,5 +1,25 @@
 # Changelog · Sürüm geçmişi
 
+## Unreleased · Yayımlanmadı
+
+### English
+
+- **Search finds Windows programs by file name:** `cmd`, `taskmgr`, `regedit` and others, in English and Turkish, in the start menu and in the Perch
+- **Commands:** the search runs what Windows' Run box does, such as `services.msc`, `ping 1.1.1.1` or `%appdata%`
+- **Right click in the Perch search:** run as administrator, open file location, copy path, pin to dock, uninstall
+- **Ctrl+Shift+Enter** runs a search result as administrator
+- **Dock:** right click on an empty part has Task Manager, on the Start button the Win+X menu, on an app run as administrator and end task
+- **Start menu:** the bottom row has the Recycle Bin
+
+### Türkçe
+
+- **Arama, Windows programlarını dosya adıyla bulur:** `cmd`, `taskmgr`, `regedit` ve ötekiler; İngilizce ve Türkçe, hem başlat menüsünde hem Perch'te
+- **Komutlar:** arama, Windows'un Çalıştır kutusunun yaptığını yapar: `services.msc`, `ping 1.1.1.1`, `%appdata%`
+- **Perch aramasında sağ tık:** yönetici olarak çalıştır, dosya konumunu aç, yolu kopyala, dock'a sabitle, kaldır
+- **Ctrl+Shift+Enter** arama sonucunu yönetici olarak çalıştırır
+- **Dock:** boş yere sağ tıkta Görev Yöneticisi, Başlat düğmesinde Win+X menüsü, uygulamalarda yönetici olarak çalıştır ve görevi sonlandır
+- **Başlat menüsü:** alt satırda Geri Dönüşüm Kutusu var
+
 ## WinPerch 1.2.4
 
 ### English

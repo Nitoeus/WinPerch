@@ -5,7 +5,9 @@
 ## Dock
 
 - **Uygulamalar:** Sol tık açar, öne getirir ya da küçültür. Orta tık yeni pencere açar.
-- **Sağ tık menüsü:** Dock'un kendi camından; ok tuşları, Enter ve Esc ile de gezilir. Uygulamanın son dosyaları ve kendi kısayolları; altında sabitle ve kapat.
+- **Sağ tık menüsü:** Dock'un kendi camından; ok tuşları, Enter ve Esc ile de gezilir. Uygulamanın son dosyaları ve kendi kısayolları; altında yönetici olarak çalıştır, sabitle, kapat ve görevi sonlandır. Görevi sonlandırınca kaydedilmemiş çalışma kaybolur.
+- **Boş yere sağ tık:** Görev Yöneticisi, WinPerch ayarları, ses çubukları ve başlat menüsünü özelleştirme.
+- **Başlat düğmesine sağ tık:** Windows'un Win+X ile açtığı menü: Aygıt Yöneticisi, Disk Yönetimi, Terminal, Çalıştır, kapatma ve ötekiler.
 - **Bildirim sayısı:** Okunmamış bildirimler simgenin üstünde yazar, uygulamayı öne getirince silinir.
 - **Sıralama:** Sabit simgeler sürüklenerek dizilir. Dikkat isteyen uygulamada kırmızı nokta belirir.
 - **Sürükleyip sabitleme:** Masaüstünden ya da Gezgin'den bir kısayolu, programı, klasörü ya da dosyayı dock'a sürükleyin; çizginin gösterdiği yere sabitlenir. Aslı yerinde kalır.
@@ -28,6 +30,9 @@
 
 Dock'un Başlat düğmesi açar. Yazınca uygulama, dosya ve Windows ayarı arar; yukarı ve aşağı ok seçer, Enter açar, Tab sayfa değiştirir.
 Yazım hatası olsa da en yakın adlar bulunur. Yazının ortasına tıklayınca imleç oraya gider.
+Windows'un kendi programları dosya adıyla, İngilizce ve Türkçe adıyla da bulunur: `cmd`, `taskmgr`, `regedit`.
+Komutlar Windows'un Çalıştır kutusundaki gibi çalışır: `services.msc`, `ping 1.1.1.1`, `%appdata%`, `shell:startup`. Yalnızca yazı basan komutun penceresi işi bitince kapanır; `cmd /k ipconfig` pencereyi açık tutar.
+Ctrl+Shift+Enter ya da Ctrl+Shift basılıyken tıklamak programı yönetici olarak çalıştırır. Perch'ün aramasında da böyledir.
 İşlem yazınca (`125*8`, `(3,5+2)/4`, `2^10`, `200+%15`) sonuç en üstte çıkar, Enter panoya kopyalar. Perch'ün aramasında da böyledir.
 Birim ve döviz de çevrilir: `20 dolar kaç tl`, `5 mil km`, `100 f c`, `2 bin euro dolar`.
 
@@ -35,10 +40,10 @@ Birim ve döviz de çevrilir: `20 dolar kaç tl`, `5 mil km`, `100 f c`, `2 bin 
 - **Tüm programlar**: harflere göre dizilidir; sağdaki harf o bölüme götürür.
 - **Klasör**: Yeni klasör düğmesiyle ya da bir programı ötekinin üstüne bırakarak oluşur. İçinde Program ekle düğmesi vardır,
   adına tıklayınca ad değişir. Programı geri okunun üstüne bırakmak klasörden çıkarır.
-- **Sağ tık**: Başlat'a ya da dock'a sabitler, klasöre ekler, yönetici olarak çalıştırır, Windows'un program kaldırma sayfasını açar.
+- **Sağ tık**: Başlat'a ya da dock'a sabitler, klasöre ekler, yönetici olarak çalıştırır, dosya konumunu açar, Windows'un program kaldırma sayfasını açar. Dosyanın yolunu kopyalar.
 - **Özelleştirme**: sağ üstteki fırça düğmesi ya da dock'ta boş yere sağ tık açar. Simge boyutu, menünün eni ve boyu, açılış sayfası,
   simge adları, son eklenenler, son dosyalar ve klasör kısayolları seçilir.
-- **Alt satır**: hesap, bu bilgisayar, belgeler, indirilenler, resimler, Windows ayarları ve güç düğmeleri.
+- **Alt satır**: hesap, bu bilgisayar, belgeler, indirilenler, resimler, Geri Dönüşüm Kutusu, Windows ayarları ve güç düğmeleri.
 
 Mağaza uygulamalarının kurulum tarihi bilinmez: WinPerch'un ilk çalışmasından sonra görünenler yeni sayılır.
 
@@ -151,7 +156,7 @@ Alınan yerin kenarlarında parlayan beyaz ışık görüntünün kaydedildiğin
 | Ne | Nasıl |
 |---|---|
 | Aç | İmleci üst ortadaki hapa getir |
-| Ara | Alt+Space (doluysa Ctrl+Alt+Space). Enter açar, Ctrl+Enter klasörde gösterir, Esc kapatır |
+| Ara | Alt+Space (doluysa Ctrl+Alt+Space). Enter açar, Ctrl+Enter klasörde gösterir, Ctrl+Shift+Enter yönetici olarak çalıştırır, sağ tık ötekileri gösterir, Esc kapatır |
 | Ses | Ses tuşları ya da Müzik sayfasının üstünde fare tekerleği |
 | Pano | Kopyalanan son 30 yazı ve resim (en çok 8 resim). Tıklayınca öndeki uygulamaya yapışır. Raptiye kalıcı yapar, ötekiler yalnız bellekte tutulur |
 | Liste | "çay 5 dk", "yarın 9:30 dişçi", "kira cuma" yazınca zamanı gelince hatırlatır |

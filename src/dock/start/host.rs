@@ -6,10 +6,10 @@ use crate::dock::menus::into_folder;
 use crate::dock::{Dock, T_FRONT, T_PANEL, open, windows_start};
 use crate::pins::Pin;
 use crate::popup::{self, Row, Spot};
-use crate::search::{self, Kind};
+use crate::search::{self, Hit, Kind};
 use crate::i18n;
 use crate::sys;
-use crate::{apps, clips, focus, own};
+use crate::{actions, apps, clips, focus, own};
 use windows::Win32::Foundation::HWND;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
@@ -108,9 +108,13 @@ impl Dock {
                 }
             }
             After::Open { target, app } => {
-                let front = self.came_from;
-                self.launch(target.clone());
-                self.launched = self.launched.take().map(|l| (l.0, l.1, front));
+                if actions::admin_held() && actions::elevates(&target) {
+                    actions::open_as_admin(target.clone());
+                } else {
+                    let front = self.came_from;
+                    self.launch(target.clone());
+                    self.launched = self.launched.take().map(|l| (l.0, l.1, front));
+                }
                 if app {
                     search::send(search::Cmd::Used(target));
                 }
@@ -218,6 +222,7 @@ impl Dock {
         const RENAME: usize = 8;
         const UNGROUP: usize = 9;
         const NEW: usize = 10;
+        const COPY: usize = 11;
         const INTO: usize = 100;
         let Some(m) = &self.scene.menu else { return };
         let before = m.view;
@@ -233,10 +238,7 @@ impl Dock {
             (Some(h), _) if h.kind == Kind::App => {
                 list.push(Row::new(OPEN, '\u{E8E5}', i18n::t("dock.start.host.open")));
                 let ours = own::Own::of_target(&h.target).is_some();
-                // Store apps cannot be run as administrator.
-                if !h.target.contains('!') && !ours {
-                    list.push(Row::new(ADMIN, '\u{E7EF}', i18n::t("dock.start.host.run_as_administrator")));
-                }
+                list.extend(of_file(h, ADMIN, REVEAL));
                 list.push(Row::line());
                 list.push(if m.pins.has(&h.target) { Row::new(PIN, '\u{E77A}', i18n::t("dock.start.host.unpin_from_start")) } else { Row::new(PIN, '\u{E718}', i18n::t("dock.start.host.pin_to_start")) });
                 let folders = m.pins.0.iter().enumerate().filter_map(|(i, p)| if let Pin::Folder { name, apps } = p { (!apps.contains(&h.target)).then(|| (INTO + i, name.clone())) } else { None }).collect();
@@ -251,7 +253,11 @@ impl Dock {
                     list.push(Row::new(REMOVE, '\u{E74D}', i18n::t("dock.start.host.uninstall")));
                 }
             }
-            (Some(h), _) if h.kind == Kind::File => list.extend([Row::new(OPEN, '\u{E8E5}', i18n::t("dock.start.host.open")), Row::new(REVEAL, '\u{E838}', i18n::t("dock.start.host.show_in_folder"))]),
+            (Some(h), _) if h.kind == Kind::File => list.extend([Row::new(OPEN, '\u{E8E5}', i18n::t("dock.start.host.open")), Row::new(REVEAL, '\u{E838}', i18n::t("dock.start.host.show_in_folder")), Row::new(COPY, '\u{E8C8}', i18n::t("shell.actions.copy_path"))]),
+            (Some(h), _) if h.kind == Kind::Command => {
+                list.push(Row::new(OPEN, '\u{E8E5}', i18n::t("dock.start.host.open")));
+                list.extend(of_file(h, ADMIN, REVEAL));
+            }
             (Some(h), _) if h.kind == Kind::Answer => list.push(Row::new(OPEN, '\u{E8C8}', i18n::t("dock.start.host.copy"))),
             (Some(_), _) => list.push(Row::new(OPEN, '\u{E8E5}', i18n::t("dock.start.host.open"))),
             _ => return,
@@ -277,11 +283,18 @@ impl Dock {
         match picked {
             ADMIN | REVEAL | REMOVE => {
                 match picked {
-                    ADMIN => sys::open_as_admin(target),
-                    REVEAL => sys::open(target, true),
+                    ADMIN => actions::open_as_admin(target),
+                    REVEAL => sys::open(actions::file_of(&target).unwrap_or(target), true),
                     _ => open("ms-settings:appsfeatures"),
                 }
                 return self.close_menu(false);
+            }
+            // Stays open if the clipboard is busy: it can be tried again.
+            COPY => {
+                if clips::give_text(self.hwnd.0 as isize, &target) {
+                    self.close_menu(true);
+                }
+                return;
             }
             PIN if m.pins.has(&target) => m.edit(|p| p.remove(&target)),
             PIN => m.edit(|p| p.add(&target)),
@@ -316,4 +329,16 @@ impl Dock {
         }
         self.menu_changed(before);
     }
+}
+
+/// Rows for the program behind it, if there is one: run as administrator, show it in its folder.
+fn of_file(h: &Hit, admin: usize, reveal: usize) -> Vec<Row> {
+    let mut rows = Vec::new();
+    if actions::elevates(&h.target) {
+        rows.push(Row::new(admin, '\u{E7EF}', i18n::t("dock.start.host.run_as_administrator")).note("Ctrl+Shift+Enter"));
+    }
+    if actions::file_of(&h.target).is_some() {
+        rows.push(Row::new(reveal, '\u{E838}', i18n::t("shell.actions.open_file_location")));
+    }
+    rows
 }

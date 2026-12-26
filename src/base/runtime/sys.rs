@@ -312,8 +312,23 @@ pub fn set_autostart(on: bool) {
     }
 }
 
-/// Opens the target; with `reveal`, shows the file in its folder. On its own thread since it can be slow.
-///
+pub fn windows_dir() -> String {
+    std::env::var("SystemRoot").unwrap_or("C:\\Windows".into())
+}
+
+/// Runs a program with options. It starts in the user's folder, as from Windows' Run box.
+pub fn run(file: String, options: String, admin: bool) {
+    std::thread::spawn(move || unsafe {
+        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        let verb = if admin { w!("runas") } else { PCWSTR::null() };
+        let home = HSTRING::from(std::env::var("USERPROFILE").unwrap_or_default());
+        let done = ShellExecuteW(None, verb, &HSTRING::from(&file), &HSTRING::from(&options), &home, SW_SHOWNORMAL);
+        if done.0 as usize <= 32 {
+            crate::log::line(&format!("could not run (code {}): {file}", done.0 as usize));
+        }
+    });
+}
+
 /// Opens with Windows administrator consent.
 pub fn open_as_admin(target: String) {
     std::thread::spawn(move || unsafe {
@@ -325,6 +340,7 @@ pub fn open_as_admin(target: String) {
     });
 }
 
+/// Opens the target; with `reveal`, shows the file in its folder. On its own thread since it can be slow.
 pub fn open(target: String, reveal: bool) {
     std::thread::spawn(move || unsafe {
         let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);

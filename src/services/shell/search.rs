@@ -6,7 +6,7 @@ use crate::own::{self, Own};
 use crate::recent;
 use crate::typo;
 use crate::units;
-use crate::{calc, rates};
+use crate::{actions, aliases, calc, commands, rates};
 use crate::i18n;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -31,6 +31,8 @@ pub enum Kind {
     File,
     /// Result of a sum; its target is the text to copy.
     Answer,
+    /// Program run by its file name, with its options; its target is that of `commands::Command`.
+    Command,
 }
 
 impl Kind {
@@ -40,6 +42,7 @@ impl Kind {
             Kind::Setting => '\u{E713}',
             Kind::File => '\u{E7C3}',
             Kind::Answer => '\u{E8EF}',
+            Kind::Command => '\u{E756}',
         }
     }
 }
@@ -69,6 +72,8 @@ pub struct Catalog {
 struct Entry {
     name: String,
     key: String,
+    /// Folded names it is also typed as: see `aliases`.
+    also: Vec<String>,
     target: String,
     kind: Kind,
 }
@@ -125,7 +130,7 @@ fn run(rx: &Receiver<Cmd>) -> Result<()> {
         match &query {
             Some(Ask::Find(id, text, out)) => {
                 let marks = crate::sys::number_marks();
-                let mut hits = with_answer(text, marks, find(&entries, &used, text));
+                let mut hits = with_answer(text, marks, with_command(text, &entries, find(&entries, &used, text)));
                 if units::read(text, marks).is_some_and(|a| a.from.kind == units::Kind::Money) {
                     let (id, text, out) = (*id, text.clone(), out.clone());
                     // Looked for again once they are here.
@@ -174,7 +179,7 @@ fn draw_icons(hits: &mut [Hit], order: impl IntoIterator<Item = usize>, icons: &
         if matches!(hits[i].kind, Kind::Setting | Kind::Answer) || icons.contains_key(&hits[i].target) {
             continue;
         }
-        let icon = shell_icon_at(&hits[i].target, pixels);
+        let icon = shell_icon_at(commands::parts(&hits[i].target).0, pixels);
         icons.insert(hits[i].target.clone(), icon.clone());
         hits[i].icon = icon;
         late += 1;
@@ -256,8 +261,9 @@ fn find(entries: &[Entry], used: &HashMap<String, u32>, text: &str) -> Vec<Hit> 
     let kind = |e: &Entry| match e.kind {
         Kind::App => 15,
         Kind::Setting => 8,
-        Kind::File | Kind::Answer => 0,
+        Kind::File | Kind::Answer | Kind::Command => 0,
     };
+    let matched = |e: &Entry| score(&e.key, &query).max(aliases::score(&e.also, &query));
     let ranked = |rank: &dyn Fn(&Entry) -> Option<i32>| {
         let mut best: Vec<(i32, &Entry)> = entries.iter().filter_map(|e| Some((rank(e)?, e))).collect();
         best.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.name.len().cmp(&b.1.name.len())).then_with(|| a.1.name.cmp(&b.1.name)));
@@ -267,10 +273,10 @@ fn find(entries: &[Entry], used: &HashMap<String, u32>, text: &str) -> Vec<Hit> 
     if query.is_empty() {
         return ranked(&|e| Some(uses(e)).filter(|n| *n > 0)).into_iter().map(|(_, e)| hit(e)).collect();
     }
-    let mut best = ranked(&|e| Some(score(&e.key, &query)? + kind(e) + uses(e)));
+    let mut best = ranked(&|e| Some(matched(e)? + kind(e) + uses(e)));
     if best.len() < FEW {
         // Always below the exact ones, however often they are used.
-        let near = ranked(&|e| match score(&e.key, &query) {
+        let near = ranked(&|e| match matched(e) {
             Some(_) => None,
             None => Some(kind(e) + uses(e) - long(&e.key) - 20 * typo::mistakes(&e.key, &query)? as i32),
         });
@@ -278,6 +284,28 @@ fn find(entries: &[Entry], used: &HashMap<String, u32>, text: &str) -> Vec<Hit> 
         best.truncate(MAX_HITS);
     }
     best.into_iter().map(|(_, e)| hit(e)).collect()
+}
+
+/// If a command was typed, as in Windows' Run box, it can be run. A program already found is not listed twice.
+fn with_command(text: &str, entries: &[Entry], mut hits: Vec<Hit>) -> Vec<Hit> {
+    let Some(command) = commands::read(text) else { return hits };
+    let stem = Path::new(&command.file).file_stem().map(|s| fold(&s.to_string_lossy())).unwrap_or_default();
+    let is_it = |e: &&Entry| e.kind == Kind::App && (e.key == stem || e.also.contains(&stem));
+    if command.options.is_empty() && entries.iter().filter(is_it).any(|e| hits.iter().any(|h| h.target == e.target)) {
+        return hits;
+    }
+    let detail = format!("{} · {}", i18n::t("shell.search.command"), command.file);
+    let hit = Hit { name: text.trim().into(), detail, target: command.target(), kind: Kind::Command, icon: None };
+    // Many everyday words are programs too ("print", "find"): what bears that name comes first then.
+    let meant = text.contains(['.', ':', '\\', '%']) || !hits.iter().any(|h| fold(&h.name).contains(&stem));
+    if meant {
+        hits.insert(0, hit);
+        hits.truncate(MAX_HITS);
+    } else {
+        hits.truncate(MAX_HITS - 1);
+        hits.push(hit);
+    }
+    hits
 }
 
 /// If a sum or a conversion was typed, its result comes before what was found.
@@ -308,7 +336,7 @@ fn hit(e: &Entry) -> Hit {
         Kind::Setting => i18n::t("shell.search.windows_setting").into(),
         Kind::File => Path::new(&e.target).parent().map(|p| p.display().to_string()).unwrap_or_default(),
         // Never in the index.
-        Kind::Answer => String::new(),
+        Kind::Answer | Kind::Command => String::new(),
     };
     Hit { name: e.name.clone(), detail, target: e.target.clone(), kind: e.kind, icon: None }
 }
@@ -318,7 +346,7 @@ fn index() -> Result<Vec<Entry>> {
     for (turkish, english, uri) in SETTINGS {
         // Searched in both languages, shown in the system language.
         let (name, other) = if i18n::turkish() { (turkish, english) } else { (english, turkish) };
-        all.push(Entry { key: fold(&format!("{name} {other}")), name: name.to_string(), target: format!("ms-settings:{uri}"), kind: Kind::Setting });
+        all.push(Entry { key: fold(&format!("{name} {other}")), also: Vec::new(), name: name.to_string(), target: format!("ms-settings:{uri}"), kind: Kind::Setting });
     }
     let mut files = 0;
     for folder in [&FOLDERID_Desktop, &FOLDERID_Documents, &FOLDERID_Downloads, &FOLDERID_Pictures, &FOLDERID_Music, &FOLDERID_Videos] {
@@ -355,7 +383,7 @@ fn walk(dir: &Path, depth: usize, files: &mut usize, all: &mut Vec<Entry>) {
             walk(&path, depth + 1, files, all);
         }
         *files += 1;
-        all.push(Entry { key: fold(&name), name, target: path.display().to_string(), kind: Kind::File });
+        all.push(Entry { key: fold(&name), also: Vec::new(), name, target: path.display().to_string(), kind: Kind::File });
     }
 }
 
@@ -372,7 +400,7 @@ fn apps() -> Result<Vec<Entry>> {
             let mut one = [None];
             let mut got = 0;
             if list.Next(&mut one, Some(&mut got)).is_err() || got == 0 {
-                all.extend(own::ALL.map(|o| Entry { key: fold(&o.words()), name: o.name().into(), target: o.target().into(), kind: Kind::App }));
+                all.extend(own::ALL.map(|o| Entry { key: fold(&o.words()), also: Vec::new(), name: o.name().into(), target: o.target().into(), kind: Kind::App }));
                 return Ok(all);
             }
             let Some(item) = one[0].take() else { continue };
@@ -387,7 +415,8 @@ fn apps() -> Result<Vec<Entry>> {
             if id.starts_with("http") {
                 continue;
             }
-            all.push(Entry { key: fold(&name), name, target: format!("shell:AppsFolder\\{id}"), kind: Kind::App });
+            let also = aliases::of(&id, actions::linked(&item).as_deref());
+            all.push(Entry { key: fold(&name), also, name, target: format!("shell:AppsFolder\\{id}"), kind: Kind::App });
         }
     }
 }
@@ -479,7 +508,35 @@ mod tests {
     use super::*;
 
     fn entry(name: &str, kind: Kind) -> Entry {
-        Entry { name: name.into(), key: fold(name), target: name.into(), kind }
+        Entry { name: name.into(), key: fold(name), also: Vec::new(), target: name.into(), kind }
+    }
+
+    /// Komut İstemi as Windows lists it.
+    fn prompt() -> Entry {
+        let file = format!("{}\\System32\\cmd.exe", crate::sys::windows_dir());
+        Entry { also: aliases::of("{1AC14E77}\\cmd.exe", Some(&file)), ..entry("Komut İstemi", Kind::App) }
+    }
+
+    #[test]
+    fn programs_are_found_by_what_they_are_also_typed_as() {
+        let list = [entry("cmd notları.txt", Kind::File), entry("Cmder", Kind::App), prompt()];
+        for q in ["cmd", "CMD.exe", "command prompt"] {
+            assert_eq!(names(&list, &HashMap::new(), q).first().map(String::as_str), Some("Komut İstemi"), "{q}");
+        }
+    }
+
+    #[test]
+    fn a_typed_command_can_be_run() {
+        let list = [prompt(), entry("Ping sonuçları.txt", Kind::File)];
+        let search = |q: &str| with_command(q, &list, find(&list, &HashMap::new(), q)).into_iter().map(|h| (h.name, h.kind)).collect::<Vec<_>>();
+        let command = |q: &str| (q.to_string(), Kind::Command);
+        // Already found under its own name.
+        assert_eq!(search("cmd"), [("Komut İstemi".to_string(), Kind::App)]);
+        assert_eq!(search("cmd /k ver")[0], command("cmd /k ver"));
+        // A file of that name comes first, unless there is no doubt.
+        assert_eq!(search("ping"), [("Ping sonuçları.txt".to_string(), Kind::File), command("ping")]);
+        assert_eq!(search("ping.exe")[0], command("ping.exe"));
+        assert!(search("olmayan").is_empty());
     }
 
     fn names(list: &[Entry], used: &HashMap<String, u32>, q: &str) -> Vec<String> {

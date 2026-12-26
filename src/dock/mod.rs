@@ -14,6 +14,7 @@ pub mod preview;
 mod room;
 pub mod sides;
 mod start;
+mod system_menu;
 pub mod wave;
 mod windows_start;
 pub mod winkey;
@@ -40,8 +41,9 @@ use room::{Room, Step};
 use sides::Wires;
 use start::Menu;
 use wave::Wave;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicIsize, AtomicU32, Ordering};
-use std::sync::mpsc::{Receiver, channel};
+use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::Instant;
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Gdi::*;
@@ -171,6 +173,8 @@ pub struct Dock {
     taking_over: Option<Instant>,
     watch: FrontWatch,
     wires: Wires,
+    /// While kept, the search can pin to this dock; only on the main screen.
+    _line: Option<Arc<Sender<apps::Cmd>>>,
     out: Outbox,
     news: Receiver<News>,
 }
@@ -181,6 +185,7 @@ impl Dock {
         let out = Outbox { tx, hwnd: hwnd.0 as isize };
         let (apps, rx) = channel();
         apps::start(out.clone(), rx);
+        let line = apps::share(apps.clone());
         net::start(out.clone());
         let (audio, rx) = channel();
         audio::start(out.clone(), audio.clone(), rx);
@@ -194,7 +199,10 @@ impl Dock {
         notes::start(out.clone(), rx);
         let (desks, rx) = channel();
         desks::start(out.clone(), rx);
-        Self::with(hwnd, None, out, news, Wires { apps, audio, badges, radios, wifi, notes, desks })
+        let wires = Wires { apps, audio, badges, radios, wifi, notes, desks };
+        let mut d = Self::with(hwnd, None, out, news, wires);
+        d._line = Some(line);
+        d
     }
 
     /// Dock of a side screen; its services are those of the main dock.
@@ -250,6 +258,7 @@ impl Dock {
             taking_over: None,
             watch: FrontWatch::new(),
             wires,
+            _line: None,
             out,
             news,
         }
@@ -1099,6 +1108,7 @@ impl Program for Dock {
                     Some(Item::Module(i)) if self.scene.modules[i].right_click() => {}
                     Some(Item::Panel(hit)) => self.press_panel(hit, true),
                     Some(Item::Menu(part)) => self.right_menu(part),
+                    Some(Item::Start) => self.system_menu(),
                     _ => self.settings_menu(),
                 }
             }

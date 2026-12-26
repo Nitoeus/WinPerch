@@ -88,7 +88,7 @@ impl App {
                 }
             }
             VK_RETURN if self.scene.view == View::Apps => self.jot(),
-            VK_RETURN => self.launch(self.scene.picked, ctrl),
+            VK_RETURN => self.launch_picked(ctrl),
             VK_V if ctrl => {
                 if let Some(t) = crate::clips::take_text(self.hwnd.0 as isize) {
                     self.scene.query.write(t.lines().next().unwrap_or("").chars(), MAX_QUERY);

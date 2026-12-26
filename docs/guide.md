@@ -5,7 +5,9 @@
 ## Dock
 
 - **Apps:** left click opens, brings to the front or minimises. Middle click opens a new window.
-- **Right-click menu:** drawn on the dock's own glass; arrow keys, Enter and Esc work too. It lists the app's recent files and own shortcuts, then pin and close.
+- **Right-click menu:** drawn on the dock's own glass; arrow keys, Enter and Esc work too. It lists the app's recent files and own shortcuts, then run as administrator, pin, close and end task. Ending a task loses unsaved work.
+- **Right click on an empty part:** Task Manager, WinPerch settings, sound bars and customising the start menu.
+- **Right click on the Start button:** the menu Windows opens with Win+X: Device Manager, Disk Management, Terminal, Run, shut down and the rest.
 - **Unread count:** unread notifications are written on the icon and cleared when the app comes to the front.
 - **Order:** drag pinned icons to arrange them. An app that wants attention gets a red dot.
 - **Drag to pin:** drag a shortcut, program, folder or file from the desktop or Explorer onto the dock; it is pinned where the line shows. The original stays in place.
@@ -28,15 +30,18 @@
 
 The Start button on the dock opens it. Type to search apps, files and Windows settings; up and down choose, Enter opens, Tab changes the page.
 Close names are found even with typing mistakes.
+Windows' own programs are also found by their file names and by their English and Turkish names: `cmd`, `taskmgr`, `regedit`.
+Commands run as in Windows' Run box: `services.msc`, `ping 1.1.1.1`, `%appdata%`, `shell:startup`. A command that only prints text closes when it is done; `cmd /k ipconfig` keeps its window open.
+Ctrl+Shift+Enter, or a click with Ctrl+Shift held, runs a program as administrator. The Perch search does all of this too.
 Calculations (`125*8`, `(3.5+2)/4`, `2^10`, `200+%15`) show the result at the top and Enter copies it. The Perch search does the same.
 Units and currencies are converted too, such as `5 mil km`, `100 f c` or `20 usd eur`.
 
 - **Home:** pinned apps, folders, programs added in the last month and recent files.
 - **All programs:** in alphabetical order; the letters on the right jump to a section.
 - **Folders:** made with the new folder button or by dropping one program on another. Click the name to rename.
-- **Right click:** pin to Start or to the dock, add to a folder, run as administrator, open Windows' uninstall page.
+- **Right click:** pin to Start or to the dock, add to a folder, run as administrator, open the file location, open Windows' uninstall page. Copies the path of a file.
 - **Customise:** the brush button at the top right sets the icon size, menu size, first page and what is shown.
-- **Bottom row:** account, this PC, documents, downloads, pictures, Windows settings and power.
+- **Bottom row:** account, this PC, documents, downloads, pictures, Recycle Bin, Windows settings and power.
 
 The install date of Store apps is not known: those that appear after WinPerch first ran count as new.
 
@@ -72,7 +77,7 @@ In the portable version the first **Choose** registers the apps; run `winperch.e
 | What | How |
 |---|---|
 | Open | Move the pointer to the pill at the top centre |
-| Search | Alt+Space (Ctrl+Alt+Space if taken). Enter opens, Ctrl+Enter shows in the folder, Esc closes |
+| Search | Alt+Space (Ctrl+Alt+Space if taken). Enter opens, Ctrl+Enter shows in the folder, Ctrl+Shift+Enter runs as administrator, right click shows the rest, Esc closes |
 | Volume | Volume keys, or the mouse wheel over the music page |
 | Clipboard | The last 30 texts and pictures (at most 8 pictures). Click pastes into the app in front. The pin keeps an item for good; the others are only in memory |
 | Tasks | Type a task with a time, and it reminds you when the time comes |

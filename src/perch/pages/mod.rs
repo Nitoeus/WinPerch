@@ -12,6 +12,7 @@ mod home;
 mod mixer;
 mod notes;
 mod search;
+mod search_menu;
 mod look;
 mod settings;
 mod sketch;

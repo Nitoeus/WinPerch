@@ -1,11 +1,21 @@
 //! Search for apps, files and settings.
 
 use super::*;
-use crate::{clips, own};
+use crate::{actions, clips, own};
 use crate::search::{self, Kind};
 use windows::Win32::UI::WindowsAndMessaging::{ASFW_ANY, AllowSetForegroundWindow};
 
 pub struct Search;
+
+/// What to do with a result.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum How {
+    Open,
+    /// As administrator; just opens what cannot be run so.
+    Admin,
+    /// Shows its file in the folder.
+    Reveal,
+}
 
 impl Page for Search {
     fn view(&self) -> View {
@@ -39,7 +49,7 @@ impl Page for Search {
 
     fn press(&self, app: &mut App, act: Act) -> bool {
         match act {
-            Act::Hit(i) => app.launch(i, false),
+            Act::Hit(i) => app.launch(i, if actions::admin_held() { How::Admin } else { How::Open }),
             Act::Page(View::Search) => app.open_search(),
             _ => return false,
         }
@@ -64,7 +74,15 @@ impl App {
         self.dirty = true;
     }
 
-    pub(in crate::perch) fn launch(&mut self, i: usize, reveal: bool) {
+    /// Enter on the selected result: with Ctrl a file is shown in its folder, with Ctrl+Shift a program runs as
+    /// administrator.
+    pub(in crate::perch) fn launch_picked(&mut self, ctrl: bool) {
+        let i = self.scene.picked;
+        let file = self.scene.hits.get(i).is_some_and(|h| h.kind == Kind::File);
+        self.launch(i, if actions::admin_held() { How::Admin } else if ctrl && file { How::Reveal } else { How::Open });
+    }
+
+    pub(in crate::perch) fn launch(&mut self, i: usize, how: How) {
         let Some(h) = self.scene.hits.get(i).cloned() else { return };
         if h.kind == Kind::Answer {
             // Stays open if the clipboard is busy: the result can be tried again.
@@ -77,9 +95,14 @@ impl App {
         unsafe {
             let _ = AllowSetForegroundWindow(ASFW_ANY);
         }
-        search::send(search::Cmd::Used(h.target.clone()));
-        if reveal && h.kind == Kind::File {
-            sys::open(h.target, true);
+        if h.kind != Kind::Command {
+            search::send(search::Cmd::Used(h.target.clone()));
+        }
+        let file = if how == How::Reveal { actions::file_of(&h.target) } else { None };
+        if let Some(file) = file {
+            sys::open(file, true);
+        } else if how == How::Admin && actions::elevates(&h.target) {
+            actions::open_as_admin(h.target);
         } else {
             own::launch(h.target);
         }

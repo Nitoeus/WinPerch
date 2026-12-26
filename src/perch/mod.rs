@@ -927,6 +927,12 @@ impl Program for App {
                     let _ = ReleaseCapture();
                 }
             }
+            WM_RBUTTONUP if self.scene.view == View::Search => {
+                let (x, y) = self.mouse(lp);
+                if let Some(Act::Hit(i)) = view::act_at(&self.scene, x, y) {
+                    self.result_menu(i);
+                }
+            }
             WM_CAPTURECHANGED => {
                 // The button was not released, someone else took the mouse: not counted as a click.
                 if let Some(l) = &mut self.scene.lift {

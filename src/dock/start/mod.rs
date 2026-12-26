@@ -4,6 +4,7 @@
 mod draw;
 mod host;
 mod look;
+pub mod power;
 
 use crate::gfx::{Font, Gfx, Rect};
 use crate::input::Input;
@@ -13,9 +14,6 @@ use crate::search::{Catalog, Hit, Kind, fold};
 use crate::i18n;
 use look::Look;
 use std::collections::HashMap;
-use std::os::windows::process::CommandExt;
-use windows::Win32::System::Power::SetSuspendState;
-use windows::Win32::System::Shutdown::LockWorkStation;
 use windows::Win32::UI::Input::KeyboardAndMouse::{VIRTUAL_KEY, VK_DELETE, VK_LEFT, VK_RIGHT};
 
 const PAD: f32 = 16.0;
@@ -48,11 +46,12 @@ const POWER: [(char, &str); 4] = [
 ];
 
 /// (icon, text key, target)
-const PLACES: [(char, &str, &str); 5] = [
+const PLACES: [(char, &str, &str); 6] = [
     ('\u{EC50}', "dock.start.place.this_pc", "shell:MyComputerFolder"),
     ('\u{E8A5}', "dock.start.place.documents", "shell:Personal"),
     ('\u{E896}', "dock.start.place.downloads", "shell:Downloads"),
     ('\u{E91B}', "dock.start.place.pictures", "shell:My Pictures"),
+    ('\u{E74D}', "dock.start.place.recycle_bin", "shell:RecycleBinFolder"),
     ('\u{E713}', "dock.start.place.windows_settings", "ms-settings:"),
 ];
 
@@ -535,12 +534,14 @@ impl Menu {
         all.push(field);
         let y = p.y + p.h - FOOT + 6.0;
         let right = p.x + p.w - PAD;
-        let power = right - POWER.len() as f32 * 36.0;
-        all.extend((0..POWER.len()).map(|i| (Rect::new(power + i as f32 * 36.0, y, 36.0, 36.0), Part::Power(i))));
+        // Closer together in the narrow menu, so the user's name still fits.
+        let step = if self.look.inner() < 500.0 { 32.0 } else { 36.0 };
+        let power = right - POWER.len() as f32 * step;
+        all.extend((0..POWER.len()).map(|i| (Rect::new(power + i as f32 * step, y, step, 36.0), Part::Power(i))));
         if self.armed.is_none() {
             let count = if self.look.places() { PLACES.len() } else { 0 };
-            let places = power - 14.0 - count as f32 * 36.0;
-            all.extend((0..count).map(|i| (Rect::new(places + i as f32 * 36.0, y, 36.0, 36.0), Part::Place(i))));
+            let places = power - 14.0 - count as f32 * step;
+            all.extend((0..count).map(|i| (Rect::new(places + i as f32 * step, y, step, 36.0), Part::Place(i))));
             all.push((Rect::new(p.x + PAD, y, places - p.x - PAD - 8.0, 36.0), Part::User));
         }
         all
@@ -624,7 +625,7 @@ impl Menu {
                     if h.kind == Kind::Answer {
                         return After::Copy(h.target.clone());
                     }
-                    return After::Open { target: h.target.clone(), app: !matches!(part, Part::File(_)) };
+                    return After::Open { target: h.target.clone(), app: !matches!(part, Part::File(_)) && h.kind != Kind::Command };
                 }
             }
         }
@@ -691,25 +692,11 @@ impl Menu {
 
     /// Restart and shut down work on the second click. True if the menu should close.
     pub fn power(&mut self, i: usize) -> bool {
-        if i >= 2 && self.armed != Some(i) {
+        if i >= power::RESTART && self.armed != Some(i) {
             self.armed = Some(i);
             return false;
         }
-        match i {
-            0 => unsafe {
-                let _ = LockWorkStation();
-            },
-            // The sleep call does not return until the computer wakes.
-            1 => drop(std::thread::spawn(|| unsafe { SetSuspendState(0, 0, 0) })),
-            _ => {
-                const NO_WINDOW: u32 = 0x0800_0000;
-                let exe = format!("{}\\System32\\shutdown.exe", std::env::var("SystemRoot").unwrap_or("C:\\Windows".into()));
-                let how: &[&str] = if i == 2 { &["/r", "/t", "0"] } else { &["/s", "/hybrid", "/t", "0"] };
-                if let Err(e) = std::process::Command::new(exe).args(how).creation_flags(NO_WINDOW).spawn() {
-                    crate::log::line(&format!("could not start shutdown: {e}"));
-                }
-            }
-        }
+        power::now(i);
         true
     }
 

@@ -1,14 +1,18 @@
-//! Reading and writing values in the current user's part of the registry.
+//! Reading and writing values in the current user's part of the registry; the computer's part is only read.
 
 use windows::Win32::System::Registry::*;
 use windows::core::{HSTRING, PCWSTR, Result};
 
 pub fn value(key: &HSTRING, name: PCWSTR, kind: REG_ROUTINE_FLAGS) -> Option<Vec<u8>> {
+    value_in(HKEY_CURRENT_USER, key, name, kind)
+}
+
+fn value_in(root: HKEY, key: &HSTRING, name: PCWSTR, kind: REG_ROUTINE_FLAGS) -> Option<Vec<u8>> {
     let mut n = 0;
     unsafe {
-        RegGetValueW(HKEY_CURRENT_USER, key, name, kind, None, None, Some(&mut n)).ok().ok()?;
+        RegGetValueW(root, key, name, kind, None, None, Some(&mut n)).ok().ok()?;
         let mut buf = vec![0u8; n as usize];
-        RegGetValueW(HKEY_CURRENT_USER, key, name, kind, None, Some(buf.as_mut_ptr() as _), Some(&mut n)).ok().ok()?;
+        RegGetValueW(root, key, name, kind, None, Some(buf.as_mut_ptr() as _), Some(&mut n)).ok().ok()?;
         buf.truncate(n as usize);
         Some(buf)
     }
@@ -23,8 +27,17 @@ pub fn number(key: &HSTRING, name: PCWSTR) -> Option<u32> {
 }
 
 pub fn text(key: &HSTRING, name: PCWSTR) -> Option<String> {
-    let all: Vec<u16> = value(key, name, RRF_RT_REG_SZ)?.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).take_while(|c| *c != 0).collect();
-    Some(String::from_utf16_lossy(&all))
+    value(key, name, RRF_RT_REG_SZ).map(|v| wide(&v))
+}
+
+/// The same from the computer's part.
+pub fn machine_text(key: &HSTRING, name: PCWSTR) -> Option<String> {
+    value_in(HKEY_LOCAL_MACHINE, key, name, RRF_RT_REG_SZ).map(|v| wide(&v))
+}
+
+fn wide(bytes: &[u8]) -> String {
+    let all: Vec<u16> = bytes.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).take_while(|c| *c != 0).collect();
+    String::from_utf16_lossy(&all)
 }
 
 pub fn set_text(key: &HSTRING, name: &HSTRING, text: &str) -> Result<()> {

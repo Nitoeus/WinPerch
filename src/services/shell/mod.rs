@@ -1,11 +1,15 @@
 //! Shell services: apps, badges, pins, search, taskbar and tray.
 
+pub mod actions;
 pub mod alarms;
+pub mod aliases;
 pub mod apps;
 pub mod badges;
 pub mod defaults;
 pub mod calc;
+pub mod commands;
 pub mod desks;
+pub mod ending;
 pub mod jump;
 pub mod own;
 pub mod pins;
