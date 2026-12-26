@@ -1,6 +1,6 @@
 # Changelog · Sürüm geçmişi
 
-## Unreleased · Yayımlanmadı
+## WinPerch 1.3.0
 
 ### English
 
