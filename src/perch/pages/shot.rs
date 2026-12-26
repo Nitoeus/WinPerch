@@ -4,7 +4,8 @@ use super::*;
 use crate::options::{self, Opt};
 use crate::shot::{self, What};
 use crate::{editor, ocr, picker, sides};
-use windows::Win32::UI::WindowsAndMessaging::{ASFW_ANY, AllowSetForegroundWindow, SetWindowDisplayAffinity, WDA_EXCLUDEFROMCAPTURE, WDA_NONE};
+use windows::Win32::Graphics::Gdi::{MONITOR_DEFAULTTONEAREST, MonitorFromWindow};
+use windows::Win32::UI::WindowsAndMessaging::{ASFW_ANY, AllowSetForegroundWindow, GetForegroundWindow, SetWindowDisplayAffinity, WDA_EXCLUDEFROMCAPTURE, WDA_NONE};
 
 pub struct Shot;
 
@@ -71,6 +72,21 @@ impl App {
         if !shot::start(what, self.out.clone()) {
             self.in_pictures(true);
         }
+    }
+
+    /// A screenshot key was pressed. `whole`: it asks for the screen in use, not for an area.
+    pub(in crate::perch) fn shoot_by_key(&mut self, whole: bool) {
+        let (front, screen) = unsafe {
+            let front = GetForegroundWindow();
+            (front, MonitorFromWindow(front, MONITOR_DEFAULTTONEAREST))
+        };
+        let i = sides::sorted().iter().position(|s| s.handle == screen).unwrap_or(0);
+        self.shoot(match crate::perch::rest_for(front, screen) {
+            // The window for choosing an area would take the focus and minimise a game.
+            View::Hidden => What::Game(i),
+            _ if whole => What::Screen(i),
+            _ => What::Area,
+        });
     }
 
     pub(in crate::perch) fn pick_color(&mut self) {

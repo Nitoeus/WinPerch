@@ -24,7 +24,7 @@ pub const WM_SIZES: u32 = WM_APP + 6;
 pub const WM_START: u32 = WM_APP + 7;
 /// To the dock: the Windows taskbar or other AppBars moved.
 pub const WM_APPBAR: u32 = WM_APP + 8;
-/// To the perch: a screenshot key was pressed.
+/// To the perch: a screenshot key was pressed, for an area (wParam 0) or the whole screen (1).
 pub const WM_SHOOT: u32 = WM_APP + 12;
 /// To the perch: another of our programs takes a picture of the screen; stay out of it (wParam 0) or come back (1).
 pub const WM_PICTURES: u32 = WM_APP + 13;

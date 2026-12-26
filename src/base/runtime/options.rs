@@ -50,7 +50,7 @@ pub enum Opt {
     WaveMiddle,
     /// The Win key opens our menu.
     WinKey,
-    /// Print Screen and Win+Shift+S take our screenshot.
+    /// Print Screen, Win+Print Screen and Win+Shift+S take our screenshot.
     ShotKeys,
     /// 12-hour clock.
     Clock12,

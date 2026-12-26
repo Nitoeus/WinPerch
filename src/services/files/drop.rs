@@ -151,11 +151,12 @@ impl Pinner {
         }
     }
 
-    /// Windows asks even while the cursor is still; only a new position is reported.
+    /// Windows asks even while the cursor is still; only a new position is reported. What cannot be pinned is reported
+    /// too: it may be on its way to the desktop.
     fn moved(&self, pt: &POINTL, first: bool) {
         let at = (pt.x, pt.y);
-        if self.good.load(Ordering::Relaxed) && (std::mem::replace(&mut *self.at.lock().unwrap_or_else(|e| e.into_inner()), at) != at || first) {
-            self.out.send(News::Pinning(Some(at)));
+        if std::mem::replace(&mut *self.at.lock().unwrap_or_else(|e| e.into_inner()), at) != at || first {
+            self.out.send(News::Pinning(Some((at, self.good.load(Ordering::Relaxed)))));
         }
     }
 }
@@ -263,7 +264,7 @@ mod tests {
             let (effect, news) = drag(&path, pinner);
             assert_eq!(effect, DROPEFFECT_LINK);
             // The cursor did not move: its position is reported once.
-            let [News::Pinning(Some((0, 0))), News::Pinned(got), News::Pinning(None)] = &news[..] else { panic!("{path}: {} haber", news.len()) };
+            let [News::Pinning(Some(((0, 0), true))),News::Pinned(got), News::Pinning(None)] = &news[..] else { panic!("{path}: {} haber", news.len()) };
             assert_eq!(got.iter().map(|p| p.to_lowercase()).collect::<Vec<_>>(), [path.to_lowercase()]);
             assert!(shell_name(&got[0]).is_some());
         }

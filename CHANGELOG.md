@@ -1,5 +1,19 @@
 # Changelog · Sürüm geçmişi
 
+## WinPerch 1.2.1
+
+### English
+
+- **Drag to the desktop:** hold a dragged file or folder on the show desktop line at the end of the dock and the desktop opens, so it can be dropped there
+- **Win+Print Screen:** takes the whole screen in use with WinPerch instead of Windows
+- **Fixed:** Print Screen in a full-screen game minimised it. The whole screen is now taken at once, without leaving the game
+
+### Türkçe
+
+- **Masaüstüne sürükleme:** sürüklenen dosya ya da klasör dock'un ucundaki masaüstünü göster çizgisinde kısa süre tutulunca masaüstü açılır, oraya bırakılabilir
+- **Win+Print Screen:** kullanılan ekranın tamamını artık Windows değil WinPerch alır
+- **Düzeltildi:** tam ekran oyunda Print Screen oyunu simge durumuna küçültüyordu. Artık oyundan çıkmadan ekranın tamamı hemen alınır
+
 ## WinPerch 1.2.0
 
 ### English

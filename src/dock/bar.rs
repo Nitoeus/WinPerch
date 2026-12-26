@@ -269,6 +269,11 @@ pub fn insert_at(s: &Scene, l: &Layout, x: f32) -> usize {
     l.items.iter().filter(|(r, i)| matches!(i, Item::App(n) if s.apps[*n].pinned) && r.x + r.w / 2.0 < x).count()
 }
 
+/// Is the cursor over the button that shows the desktop?
+pub fn on_desktop(s: &Scene, l: &Layout, x: f32) -> bool {
+    l.items.iter().any(|(r, i)| matches!(i, Item::Module(n) if s.modules[*n].name() == desktop::NAME) && x >= r.x && x < r.x + r.w)
+}
+
 /// Current position of the bar.
 fn bar_now(s: &Scene, l: &Layout, m: &Motion) -> Rect {
     let swell = if s.style == DockStyle::Full || growth() == 0.0 { 0.0 } else { SWELL * m.lens.value };
@@ -526,6 +531,7 @@ mod tests {
             let (r, i) = *l.items.last().unwrap();
             assert_eq!(i, Item::Module(s.module(desktop::NAME).unwrap()));
             assert!((r.x + r.w - l.bar.x - l.bar.w).abs() < 0.1 && r.w >= 14.0, "{style:?}");
+            assert!(on_desktop(&s, &l, r.x + r.w / 2.0) && !on_desktop(&s, &l, r.x - 1.0));
         }
     }
 

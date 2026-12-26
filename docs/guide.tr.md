@@ -22,7 +22,7 @@
 - **WinPerch uygulamaları:** Hesap, Paint, Notlar, Resim, Saat ve Alıntı'yı açan düğme. Ayarlar, Dock bölümünden kapatılır.
 - **Takvim:** Saate tıklayınca açılır.
 - **Güncelleme işareti:** Yalnızca yeni bir WinPerch sürümü çıkınca görünür, güncelleme sayfasını açar.
-- **Masaüstü:** En sağdaki ince çizgi masaüstünü gösterir; bir daha tıklayınca pencereler geri gelir.
+- **Masaüstü:** En sağdaki ince çizgi masaüstünü gösterir; bir daha tıklayınca pencereler geri gelir. Sürüklenen dosya ya da klasör üstünde kısa süre tutulunca da masaüstü açılır, oraya bırakılabilir.
 
 ## Başlangıç menüsü
 
@@ -136,7 +136,9 @@ istenen tek ekran ya da bütün ekranlar da alınabilir. Görüntü panoya konur
 Perch'ten açılabilir ya da dönüştürücüye gönderilebilir.
 
 Bu tuşlar Windows'un aracı yerine bunu açar; hiçbir Windows ayarı değişmez. Ayarlar, Genel bölümünde **Ekran alıntısı tuşları** kapatılınca tuşlar Windows'a döner,
-bizimki Ctrl+Print Screen ile açılır. Alt+Print Screen ve Win+Print Screen her zaman Windows'undur.
+bizimki Ctrl+Print Screen ile açılır. Alt+Print Screen her zaman Windows'undur.
+
+Win+Print Screen kullanılan ekranın tamamını hemen alır. Tam ekran oyun ve videoda Print Screen ile Win+Shift+S de böyle yapar; oyun simge durumuna küçülmez.
 
 - **Düzenle**: ok ve kutu çizer, seçilen yeri bulanıklaştırır. Ctrl+Z geri alır, Enter kaydeder, Esc kapatır. Sonuç yeni dosya olarak kaydedilir ve panoya konur, asıl görüntü değişmez.
 - **Yazı al**: görüntüdeki yazıyı panoya kopyalar. Windows'un kendi tanıyıcısını kullanır; dilin Windows'ta kurulu olması gerekir.

@@ -69,7 +69,7 @@ Simge ve menü boyutu, ilk sayfa ve nelerin görüneceği size kalmış. Win tu�
 - **Pano geçmişi:** son 30 metin ve resim
 - **Görevler ve takvim:** "fırını kapat 25 dk" yazın, zamanı gelince hatırlatsın
 - **Dosya dönüştürücü:** resim, video, ses ya da belge bırakın, biçimini seçin
-- **Ekran görüntüsü:** Print Screen ya da Win+Shift+S ile; düzenleyici, yazı tanıma ve renk seçiciyle
+- **Ekran görüntüsü:** Print Screen, Win+Print Screen (tam ekran) ya da Win+Shift+S ile; düzenleyici, yazı tanıma ve renk seçiciyle
 
 <p align="center">
   <picture>
@@ -142,7 +142,7 @@ Yeni sürüm varken dock'ta da bir işaret görünür.
 ## Güvenlik ve gizlilik
 
 - Hesap ve izleme yoktur. WinPerch internete iki iş için bağlanır: GitHub'da güncelleme aramak ve döviz çevrilince TCMB'nin günlük kurlarını indirmek. Yazdığınız hiçbir şey gönderilmez. Kurlar Ayarlar, Genel bölümünden kapatılabilir.
-- Win tuşu ve ekran alıntısı tuşları seçenekleri bir klavye kancası kullanır; yalnızca tek başına basılan Win tuşuna, Print Screen'e ve Win+Shift+S'ye bakar. Tuşlar kaydedilmez.
+- Win tuşu ve ekran alıntısı tuşları seçenekleri bir klavye kancası kullanır; yalnızca tek başına basılan Win tuşuna, Print Screen'e (Win ile ya da tek başına) ve Win+Shift+S'ye bakar. Tuşlar kaydedilmez.
 - Bildirimlerin metni yalnızca paneli açıkken okunur ve hiçbir yere yazılmaz.
 - Ayarlar, liste, notlar, arama geçmişi ve panoda sabitlenenler `%LOCALAPPDATA%\WinPerch` klasöründe kalır; **şifrelenmez**.
 - Resimdeki yazı bilgisayarınızda okunur.

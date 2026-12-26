@@ -22,7 +22,7 @@
 - **WinPerch apps:** a button that opens Calc, Paint, Notes, Pictures, Clock and Snip.
 - **Calendar:** click the clock.
 - **Update mark:** appears only when a newer WinPerch is out, and opens the update page.
-- **Desktop:** the thin line at the far right shows the desktop; click again to bring the windows back.
+- **Desktop:** the thin line at the far right shows the desktop; click again to bring the windows back. Hold a dragged file or folder on it for a moment to show the desktop and drop it there.
 
 ## Start menu
 
@@ -99,7 +99,9 @@ Everything happens on your computer. HEIC, AVIF and some videos may need a codec
 
 Print Screen, Win+Shift+S, WinPerch Snip or the camera page starts one. Drag for an area, click for a window, Esc cancels. The picture goes to the clipboard and is saved as PNG in the `Screenshots` folder of your pictures.
 
-The keys open this instead of Windows' own tool; no Windows setting is changed. With **Screenshot keys** off in Settings, General, they go back to Windows and Ctrl+Print Screen starts ours. Alt+Print Screen and Win+Print Screen always belong to Windows.
+The keys open this instead of Windows' own tool; no Windows setting is changed. With **Screenshot keys** off in Settings, General, they go back to Windows and Ctrl+Print Screen starts ours. Alt+Print Screen always belongs to Windows.
+
+Win+Print Screen takes the whole screen in use at once. In a full-screen game or video Print Screen and Win+Shift+S do the same, so the game is not minimised.
 
 - **Edit:** draw arrows and boxes, blur an area. The result is a new file.
 - **Copy text:** copies the text in the picture, using Windows' own text recognition; the language must be installed in Windows.

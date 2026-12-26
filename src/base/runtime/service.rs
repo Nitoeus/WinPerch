@@ -35,8 +35,8 @@ pub enum News {
     /// A file is dragged over the perch: can it be converted? None: it left.
     Dragged(Option<bool>),
     Dropped(Vec<std::path::PathBuf>),
-    /// Something to pin is dragged over the dock: the cursor's position on screen. None: it left.
-    Pinning(Option<(i32, i32)>),
+    /// Something is dragged over the dock: the cursor's position on screen, can it be pinned? None: it left.
+    Pinning(Option<((i32, i32), bool)>),
     /// Shell paths of what was dropped on the dock.
     Pinned(Vec<String>),
     Converting { job: u64, part: f32 },

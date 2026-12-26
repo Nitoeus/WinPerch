@@ -739,7 +739,7 @@
   "perch.pages.settings.buttons": "Buttons on the dock",
   "perch.pages.settings.colour_and_motion": "Colour and motion",
   "perch.pages.settings.shot_keys": "Screenshot keys",
-  "perch.pages.settings.shot_keys_note": "Print Screen and Win+Shift+S open WinPerch's",
+  "perch.pages.settings.shot_keys_note": "Print Screen, Win+Print Screen and Win+Shift+S",
   "shell.own.snip": "WinPerch Snip",
   "shell.own.snip_words": "screenshot snipping tool screen capture",
   "tools.snip.delay": "Delay",

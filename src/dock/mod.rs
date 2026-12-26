@@ -33,7 +33,7 @@ use crate::window::{self, FrontWatch, Program, WM_APPBAR, WM_FRONT, WM_SETTINGS,
 use crate::{audio, desks, drop as drops, focus, jump, keys, log, net, notes, own, quiet, radios, size, spectrum, taskbar, theme, tray, wifi};
 use bar::*;
 use fit::Fit;
-use modules::{After, Facts, Hit, folder};
+use modules::{After, Facts, Hit, desktop, folder};
 use motion::Motion;
 use room::{Room, Step};
 use sides::Wires;
@@ -64,6 +64,7 @@ const T_TUCK: usize = 5;
 const T_ROOM: usize = 6;
 const T_FRONT: usize = 7;
 const T_JOIN: usize = 8;
+const T_DESKTOP: usize = 9;
 
 pub const SETTING: &str = "dock";
 /// When on, the dock slides off the bottom edge and comes back when the cursor goes down there.
@@ -157,6 +158,10 @@ pub struct Dock {
     came_from: HWND,
     /// The dragged one is waiting over the middle of this pin.
     aim: Option<usize>,
+    /// Something dragged from outside is over the button that shows the desktop.
+    to_desktop: bool,
+    /// That drag has already shown the desktop.
+    desktop_shown: bool,
     /// How many more times to look after the foreground changes, until things settle.
     settle: u32,
     /// Program launched from here, when, and the foreground window at that moment: if its window opens
@@ -238,6 +243,8 @@ impl Dock {
             away: 0,
             came_from: HWND::default(),
             aim: None,
+            to_desktop: false,
+            desktop_shown: false,
             settle: 0,
             launched: None,
             queries: 0,
@@ -948,6 +955,8 @@ impl Program for Dock {
                             self.pinning(at);
                             continue;
                         }
+                        // Let go over the button that shows the desktop.
+                        News::Pinned(_) if self.to_desktop => continue,
                         News::Pinned(all) => {
                             let before = self.scene.insert.and_then(|i| self.scene.apps.get(i)).filter(|a| a.pinned).map(|a| a.target.clone());
                             let _ = self.wires.apps.send(apps::Cmd::Drop(all, before));
@@ -1149,6 +1158,11 @@ impl Program for Dock {
                 self.stop_timer(T_JOIN);
                 self.scene.join = self.aim;
                 self.dirty = true;
+            }
+            WM_TIMER if wp.0 == T_DESKTOP => {
+                self.stop_timer(T_DESKTOP);
+                self.desktop_shown = true;
+                desktop::show();
             }
             WM_TIMER if wp.0 == T_TUCK => self.check_tuck(),
             WM_TIMER if wp.0 == T_PREVIEW => self.check_preview(),

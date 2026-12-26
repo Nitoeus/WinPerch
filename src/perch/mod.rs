@@ -941,7 +941,7 @@ impl Program for App {
                 K_SEARCH if !self.full => self.open_search(),
                 K_UP => drop(self.audio_tx.send(audio::Cmd::Step(VOLUME_STEP))),
                 K_DOWN => drop(self.audio_tx.send(audio::Cmd::Step(-VOLUME_STEP))),
-                K_SHOT => self.shoot(shot::What::Area),
+                K_SHOT => self.shoot_by_key(false),
                 K_COLOR => self.pick_color(),
                 K_MUTE => drop(self.audio_tx.send(audio::Cmd::Mute)),
                 _ => {}
@@ -965,7 +965,7 @@ impl Program for App {
             WM_ALARMS => self.read_alarms(),
             WM_REMINDERS => self.read_reminders(),
             WM_FRONT => self.front_changed(wp.0 != 0),
-            WM_SHOOT => self.shoot(shot::What::Area),
+            WM_SHOOT => self.shoot_by_key(wp.0 != 0),
             WM_PICTURES => self.in_pictures(wp.0 != 0),
             WM_SETTINGS if wp.0 == 0 => self.open_settings(),
             WM_SETTINGS if wp.0 == 2 => {

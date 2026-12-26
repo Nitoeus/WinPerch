@@ -1,5 +1,5 @@
-//! When the Win key is pressed on its own, the dock's menu opens instead of Windows' Start; Print Screen and
-//! Win+Shift+S take our screenshot instead of opening Windows' tool.
+//! When the Win key is pressed on its own, the dock's menu opens instead of Windows' Start; Print Screen,
+//! Win+Print Screen and Win+Shift+S take our screenshot instead of Windows'.
 //!
 //! Windows opens its own menu when Win is released with no other key in between. So the release is held back
 //! and "dummy key, Win released" is sent instead. The dummy key is still down while Win is released: even if
@@ -43,9 +43,16 @@ enum Do {
     /// Ctrl+Esc: hold the key, open the menu.
     OpenNow,
     /// Hold the key, take a screenshot.
-    Shoot,
+    Shoot(Want),
     /// Hold the key.
     Eat,
+}
+
+/// What a screenshot key asks for.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Want {
+    Area,
+    Screen,
 }
 
 #[derive(Default)]
@@ -62,14 +69,14 @@ struct Keys {
 
 impl Keys {
     /// `was_down`: the key was already down before this event. `plain_ctrl`: only Ctrl is down. `ready`: the dock is on screen,
-    /// the menu can open. `shoots`: together with what is down, the key asks for a screenshot.
-    fn press(&mut self, key: VIRTUAL_KEY, down: bool, was_down: bool, plain_ctrl: impl Fn() -> bool, ready: impl Fn() -> bool, shoots: impl Fn() -> bool) -> Do {
+    /// the menu can open. `shoots`: what screenshot the key asks for, together with what is down.
+    fn press(&mut self, key: VIRTUAL_KEY, down: bool, was_down: bool, plain_ctrl: impl Fn() -> bool, ready: impl Fn() -> bool, shoots: impl Fn() -> Option<Want>) -> Do {
         match (key, down) {
             (k, true) if self.shot == Some(k) => Do::Eat,
             (k, false) if self.shot.take_if(|s| *s == k).is_some() => Do::Eat,
-            (_, true) if shoots() => {
+            (_, true) if let Some(want) = shoots() => {
                 (self.shot, self.alone) = (Some(key), false);
-                Do::Shoot
+                Do::Shoot(want)
             }
             (VK_LWIN | VK_RWIN, true) => {
                 match self.win {
@@ -106,13 +113,17 @@ impl Keys {
     }
 }
 
-/// Print Screen on its own, or Win+Shift+S. With other keys Windows does something else, which is left alone.
-fn asks_for_shot(key: VIRTUAL_KEY, held: impl Fn(VIRTUAL_KEY) -> bool) -> bool {
+/// Print Screen on its own or with Win, or Win+Shift+S. With other keys Windows does something else, which is left alone.
+fn asks_for_shot(key: VIRTUAL_KEY, held: impl Fn(VIRTUAL_KEY) -> bool) -> Option<Want> {
     if !matches!(key, VK_SNAPSHOT | VK_S) {
-        return false;
+        return None;
     }
     let down = [held(VK_LWIN) || held(VK_RWIN), held(VK_SHIFT), held(VK_CONTROL), held(VK_MENU)];
-    down == [key == VK_S, key == VK_S, false, false]
+    match (key, down) {
+        (VK_SNAPSHOT, [false, false, false, false]) | (VK_S, [true, true, false, false]) => Some(Want::Area),
+        (VK_SNAPSHOT, [true, false, false, false]) => Some(Want::Screen),
+        _ => None,
+    }
 }
 
 thread_local! {
@@ -138,17 +149,17 @@ extern "system" fn hook(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
         let plain_ctrl = || held(VK_CONTROL) && ![VK_SHIFT, VK_MENU, VK_LWIN, VK_RWIN].into_iter().any(held);
         let what = KEYS.with_borrow_mut(|s| {
             let (menu, shots) = WANTED.get();
-            s.press(key, down, held(key), plain_ctrl, || menu && find().is_some(), || shots && asks_for_shot(key, held) && FindWindowW(perch::CLASS, None).is_ok())
+            s.press(key, down, held(key), plain_ctrl, || menu && find().is_some(), || if shots { asks_for_shot(key, held).filter(|_| FindWindowW(perch::CLASS, None).is_ok()) } else { None })
         });
         match what {
             Do::Pass => return next(),
             Do::Eat => {}
-            Do::Shoot => {
-                // Windows did not hear the S: without another key in between Win would open its menu.
+            Do::Shoot(want) => {
+                // Windows did not hear the key: without another key in between Win would open its menu.
                 if held(VK_LWIN) || held(VK_RWIN) {
                     send(&[input(MASK, 0, KEYBD_EVENT_FLAGS(0)), input(MASK, 0, KEYEVENTF_KEYUP)]);
                 }
-                window::tell(perch::CLASS, WM_SHOOT, 0);
+                window::tell(perch::CLASS, WM_SHOOT, (want == Want::Screen) as usize);
             }
             // If it could not be sent the key does not count as released; then let it go its own way.
             Do::Open | Do::Hush if !release(key, k.scanCode) => return next(),
@@ -279,14 +290,14 @@ mod tests {
     fn a_missed_event_does_not_bring_the_old_menu() {
         use Do::*;
         let mut s = Keys::default();
-        let mut press = |down, was| s.press(VK_LWIN, down, was, || false, || true, || false);
+        let mut press = |down, was| s.press(VK_LWIN, down, was, || false, || true, || None);
         // The press was not heard.
         assert_eq!(press(false, true), Hush);
         assert_eq!((press(true, false), press(false, true)), (Pass, Open));
         // Win+L: the releases stayed on the lock screen; the next single press opens it again.
         assert_eq!(press(true, false), Pass);
-        assert_eq!(s.press(VIRTUAL_KEY(0x4C), true, false, || false, || true, || false), Pass);
-        let mut press = |down, was| s.press(VK_LWIN, down, was, || false, || true, || false);
+        assert_eq!(s.press(VIRTUAL_KEY(0x4C), true, false, || false, || true, || None), Pass);
+        let mut press = |down, was| s.press(VK_LWIN, down, was, || false, || true, || None);
         assert_eq!((press(true, false), press(false, true)), (Pass, Open));
         // Rapid presses.
         for _ in 0..50 {
@@ -297,16 +308,21 @@ mod tests {
     #[test]
     fn screenshot_keys_are_taken_only_on_their_own() {
         use Do::*;
+        let shoot = Shoot(Want::Area);
         // Held down it takes one picture; the next press takes another.
         let once = [(VK_SNAPSHOT, true), (VK_SNAPSHOT, true), (VK_SNAPSHOT, false)];
-        assert_eq!(play(&[once, once].concat(), false, true), [Shoot, Eat, Eat, Shoot, Eat, Eat]);
+        assert_eq!(play(&[once, once].concat(), false, true), [shoot, Eat, Eat, shoot, Eat, Eat]);
         // Win+Shift+S in either order; the menu does not open when Win is let go.
         for [a, b] in [[VK_LWIN, VK_SHIFT], [VK_SHIFT, VK_RWIN]] {
-            assert_eq!(play(&[(a, true), (b, true), (VK_S, true), (VK_S, true), (VK_S, false), (b, false), (a, false)], false, true), [Pass, Pass, Shoot, Eat, Eat, Pass, Pass]);
+            assert_eq!(play(&[(a, true), (b, true), (VK_S, true), (VK_S, true), (VK_S, false), (b, false), (a, false)], false, true), [Pass, Pass, shoot, Eat, Eat, Pass, Pass]);
         }
-        // Windows' own Alt, Win and Ctrl with Print Screen, and S as a letter or in other shortcuts.
+        // Win+Print Screen asks for the whole screen; the menu does not open either.
+        assert_eq!(play(&[(VK_LWIN, true), (VK_SNAPSHOT, true), (VK_SNAPSHOT, true), (VK_SNAPSHOT, false), (VK_LWIN, false)], false, true), [Pass, Shoot(Want::Screen), Eat, Eat, Pass]);
+        // Windows' own Alt and Ctrl with Print Screen, and S as a letter or in other shortcuts.
         for with in [VK_MENU, VK_LWIN, VK_CONTROL, VK_SHIFT] {
-            assert_eq!(play(&[(with, true), (VK_SNAPSHOT, true), (VK_SNAPSHOT, false)], false, true), [Pass; 3]);
+            if with != VK_LWIN {
+                assert_eq!(play(&[(with, true), (VK_SNAPSHOT, true), (VK_SNAPSHOT, false)], false, true), [Pass; 3]);
+            }
             assert_eq!(play(&[(with, true), (VK_S, true), (VK_S, false)], false, true), [Pass; 3]);
         }
         assert_eq!(play(&[(VK_CONTROL, true), (VK_LWIN, true), (VK_SHIFT, true), (VK_S, true)], false, true), [Pass; 4]);

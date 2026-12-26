@@ -2,6 +2,7 @@
 //! Selection is done over a frozen image of the screen.
 
 use crate::image::Pixels;
+use super::duplicate;
 use crate::service::{News, Outbox};
 use crate::i18n;
 use crate::{clips, focus, image, log, sides};
@@ -28,6 +29,8 @@ pub enum What {
     Area,
     /// A single screen: its index in `sides::sorted`, 0 the main screen.
     Screen(usize),
+    /// Like `Screen`, with a game or another full-screen program on it.
+    Game(usize),
     /// All screens side by side.
     All,
 }
@@ -79,10 +82,12 @@ fn take(what: What, owner: isize) -> Result<Option<Shot>> {
     let all = whole();
     let main = sides::screens().into_iter().find(|s| s.main).map_or(all, |s| s.rect);
     let (canvas, part) = match what {
-        What::Screen(i) => {
+        What::Screen(i) | What::Game(i) => {
             // The main screen is not taken in place of a screen removed meanwhile.
             let r = sides::sorted().get(i).map(|s| s.rect).ok_or_else(|| windows::core::Error::new(E_FAIL, "no such screen"))?;
-            (Canvas::grab(r)?, r)
+            let from_card = || duplicate::grab(r).inspect_err(|e| log::line(&format!("the graphics card gave no picture, copying the screen: {e}"))).ok();
+            let card = if matches!(what, What::Game(_)) { from_card().filter(|c| !c.is_black()) } else { None };
+            (card.map_or_else(|| Canvas::grab(r), Ok)?, r)
         }
         What::All => (Canvas::grab(all)?, all),
         What::Area => {
@@ -167,6 +172,16 @@ impl Canvas {
         let n = (self.at.right - self.at.left) as usize * (self.at.bottom - self.at.top) as usize * 4;
         // SAFETY: the bitmap was created at this size and lives as long as `self`.
         unsafe { std::slice::from_raw_parts(self.bits, n) }
+    }
+
+    pub(super) fn pixels_mut(&mut self) -> &mut [u8] {
+        let n = self.pixels().len();
+        // SAFETY: as in `pixels`; `self` is borrowed alone.
+        unsafe { std::slice::from_raw_parts_mut(self.bits, n) }
+    }
+
+    pub(super) fn is_black(&self) -> bool {
+        self.pixels().chunks_exact(4).all(|p| p[..3] == [0; 3])
     }
 
     /// Dark copy kept behind during selection.

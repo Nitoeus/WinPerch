@@ -37,17 +37,33 @@ impl Dock {
         self.wake();
     }
 
-    /// Shows where something dragged from outside will go. No mouse messages arrive during a drag.
-    pub(super) fn pinning(&mut self, at: Option<(i32, i32)>) {
+    /// Shows where something dragged from outside will go; `good`: it can be pinned. No mouse messages arrive during a
+    /// drag.
+    pub(super) fn pinning(&mut self, at: Option<((i32, i32), bool)>) {
         if at.is_some() {
             self.tuck(false);
             self.open_panel(None);
             self.close_menu(false);
             self.close_preview();
         }
-        let insert = at.map(|(x, _)| bar::insert_at(&self.scene, &self.layout(), (x - self.screen.left) as f32 / self.scale));
+        let l = self.layout();
+        let at = at.map(|((x, _), good)| ((x - self.screen.left) as f32 / self.scale, good));
+        self.over_desktop(at.map(|(x, _)| bar::on_desktop(&self.scene, &l, x)));
+        let insert = at.filter(|(_, good)| *good && !self.to_desktop).map(|(x, _)| bar::insert_at(&self.scene, &l, x));
         self.dirty |= insert != self.scene.insert;
         self.scene.insert = insert;
+    }
+
+    /// Is the dragged thing over the desktop button? None: it left the dock. Waiting there shows the desktop, once per
+    /// visit to the dock: a shaking hand must not bring the windows back.
+    fn over_desktop(&mut self, over: Option<bool>) {
+        let before = std::mem::replace(&mut self.to_desktop, over == Some(true));
+        self.desktop_shown &= over.is_some();
+        match (before, self.to_desktop) {
+            (false, true) if !self.desktop_shown => self.timer(T_DESKTOP, 500),
+            (true, false) => self.stop_timer(T_DESKTOP),
+            _ => {}
+        }
     }
 
     pub(super) fn forget_aim(&mut self) {
@@ -71,5 +87,30 @@ fn drop_on(part: f32, right: bool, joins: bool) -> Over {
         p if p > 0.75 => Over::Past,
         p if p > 0.2 => Over::Middle,
         _ => Over::Edge,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// No window: what is asked of it is lost, only the state is looked at.
+    #[test]
+    fn a_dragged_file_waits_on_the_desktop_button_and_is_not_pinned() {
+        let (tx, news) = channel();
+        let mut d = Dock::with(HWND::default(), None, Outbox { tx, hwnd: 0 }, news, Wires::unheard());
+        d.width = 1920.0;
+        let (r, _) = *d.layout().items.last().unwrap();
+        let (on, off) = (((r.x + r.w / 2.0) as i32, 0), ((r.x - 20.0) as i32, 0));
+        d.pinning(Some((off, true)));
+        assert!(!d.to_desktop && d.scene.insert.is_some());
+        d.pinning(Some((on, true)));
+        assert!(d.to_desktop && d.scene.insert.is_none());
+        // Shown once: coming back to the button in the same drag does not count again.
+        d.desktop_shown = true;
+        d.pinning(Some((off, false)));
+        assert!(!d.to_desktop && d.desktop_shown && d.scene.insert.is_none());
+        d.pinning(None);
+        assert!(!d.to_desktop && !d.desktop_shown);
     }
 }

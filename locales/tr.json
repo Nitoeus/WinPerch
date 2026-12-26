@@ -739,7 +739,7 @@
   "perch.pages.settings.buttons": "Dock düğmeleri",
   "perch.pages.settings.colour_and_motion": "Renk ve hareket",
   "perch.pages.settings.shot_keys": "Ekran alıntısı tuşları",
-  "perch.pages.settings.shot_keys_note": "Print Screen ve Win+Shift+S WinPerch'inkini açar",
+  "perch.pages.settings.shot_keys_note": "Print Screen, Win+Print Screen ve Win+Shift+S",
   "shell.own.snip": "WinPerch Alıntı",
   "shell.own.snip_words": "ekran alıntısı aracı ekran görüntüsü screenshot snip",
   "tools.snip.delay": "Gecikme",

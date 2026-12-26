@@ -69,7 +69,7 @@ Move the pointer to the top centre of the screen and it opens; move away and it 
 - **Clipboard history** with the last 30 texts and pictures
 - **Tasks and calendar:** type "turn off the oven 25 min" and it reminds you
 - **File converter:** drop a picture, video, sound or document and pick a format
-- **Screenshots** with Print Screen or Win+Shift+S, with an editor, text recognition and a colour picker
+- **Screenshots** with Print Screen, Win+Print Screen (whole screen) or Win+Shift+S, with an editor, text recognition and a colour picker
 
 <p align="center">
   <picture>
@@ -142,7 +142,7 @@ A mark appears on the dock as well, only while there is a newer version.
 ## Security and privacy
 
 - No account, no tracking. WinPerch goes online for two things: to look for updates on GitHub, and to download the daily rates of the central bank of Türkiye when you convert a currency. Nothing you type is sent. The rates can be turned off in Settings, General.
-- The Win key and screenshot key options use a keyboard hook that only looks for the Win key pressed alone, Print Screen and Win+Shift+S. Keys are not recorded.
+- The Win key and screenshot key options use a keyboard hook that only looks for the Win key pressed alone, Print Screen (with or without Win) and Win+Shift+S. Keys are not recorded.
 - Notification texts are read only while their panel is open and are not written anywhere.
 - Settings, tasks, notes, search history and pinned clipboard items stay in `%LOCALAPPDATA%\WinPerch`. They are **not encrypted**.
 - Text in pictures is read on your computer.

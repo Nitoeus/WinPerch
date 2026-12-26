@@ -1,4 +1,5 @@
 //! Thin line at the far right: click to show the desktop, click again to bring the windows back.
+//! Something dragged that waits on it shows the desktop too, so it can be dropped there.
 
 use super::{Facts, Module};
 use crate::gfx::{Gfx, Rect};
@@ -30,15 +31,20 @@ impl Module for Desktop {
     }
 
     fn click(&self) -> Option<&'static str> {
-        // Tests must not minimise the user's windows.
-        if !cfg!(test) {
-            std::thread::spawn(toggle);
-        }
+        show();
         None
     }
 }
 
-/// Asks Explorer for what Win+D does. On its own thread so the dock does not freeze if Explorer is busy.
+/// On its own thread so the dock does not freeze if Explorer is busy.
+pub fn show() {
+    // Tests must not minimise the user's windows.
+    if !cfg!(test) {
+        std::thread::spawn(toggle);
+    }
+}
+
+/// Asks Explorer for what Win+D does.
 fn toggle() {
     unsafe {
         let ready = CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_ok();
