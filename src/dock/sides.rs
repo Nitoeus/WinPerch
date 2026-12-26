@@ -1,9 +1,9 @@
 //! Docks of other screens: each is a window on its own thread. They get app, sound and network info from the
 //! main dock; no second service doing the same job is started.
 
-use crate::dock::Dock;
+use crate::dock::{Dock, keep};
 use crate::service::{News, Outbox};
-use crate::{apps, audio, badges, desks, log, notes, radios, sys, taskbar, wifi, window};
+use crate::{apps, audio, badges, desks, notes, radios, sys, taskbar, wifi, window};
 use std::sync::mpsc::Sender;
 use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
@@ -173,7 +173,7 @@ pub fn sync(wires: &Wires) {
         if !active.contains(&s.screen)
             && let Some(out) = &s.out
         {
-            post(out, WM_CLOSE, 0);
+            post(out, WM_CLOSE, window::OURS);
         }
     }
     for name in active {
@@ -190,15 +190,7 @@ pub fn sync(wires: &Wires) {
 fn live(screen: String, wires: Wires) {
     let wanted = || hub().open && screens().iter().any(|s| !s.main && s.name == screen) && mode(&screen, false) != Mode::Off;
     let run = || window::run(CLASS, |hwnd| Ok(Box::new(Dock::side(hwnd, screen.clone(), wires.clone()))));
-    while wanted() {
-        match std::panic::catch_unwind(std::panic::AssertUnwindSafe(run)) {
-            Ok(Ok(())) => break,
-            Ok(Err(e)) => log::line(&format!("dock of screen {screen} closed: {e}")),
-            // As in the main dock: the supervisor reopens everything from a clean state.
-            Err(_) => std::process::exit(1),
-        }
-        std::thread::sleep(Duration::from_secs(5));
-    }
+    keep::open(&format!("dock of screen {screen}"), keep::PAUSE, wanted, run);
     hub().sides.retain(|s| s.screen != screen);
 }
 
@@ -206,7 +198,7 @@ fn live(screen: String, wires: Wires) {
 pub fn joined(screen: &str, out: Outbox) {
     let mut hub = hub();
     if !hub.open {
-        return post(&out, WM_CLOSE, 0);
+        return post(&out, WM_CLOSE, window::OURS);
     }
     for n in &hub.last {
         out.send(n.clone());
@@ -243,7 +235,7 @@ pub fn tell(msg: u32, wp: usize) {
 /// Closes them all and briefly waits for them to finish.
 pub fn close() {
     hub().open = false;
-    tell(WM_CLOSE, 0);
+    tell(WM_CLOSE, window::OURS);
     let until = Instant::now() + Duration::from_secs(1);
     while !hub().sides.is_empty() && Instant::now() < until {
         std::thread::sleep(Duration::from_millis(5));

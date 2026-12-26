@@ -1,5 +1,19 @@
 # Changelog · Sürüm geçmişi
 
+## WinPerch 1.2.2
+
+### English
+
+- **Screenshot light:** a soft white light shines in from the edges of the screen, window or area that was taken, so you can see the picture is saved. It does not appear in the picture
+- **Fixed:** after changing the dock from floating to full or making it smaller, a gap stayed between maximised windows and the dock
+- **Fixed:** Alt+F4 or another program could close the dock and it stayed away. It now stays open, and comes back within seconds if it closes unexpectedly
+
+### Türkçe
+
+- **Ekran görüntüsü ışığı:** alınan ekranın, pencerenin ya da alanın kenarlarından yumuşak beyaz bir ışık parlar; görüntünün kaydedildiği belli olur. Işık görüntüde çıkmaz
+- **Düzeltildi:** dock yüzerden tama geçirilince ya da küçültülünce büyütülmüş pencerelerle dock arasında boşluk kalıyordu
+- **Düzeltildi:** Alt+F4 ya da başka bir program dock'u kapatabiliyor, dock geri gelmiyordu. Artık açık kalır; beklenmedik biçimde kapanırsa birkaç saniye içinde geri gelir
+
 ## WinPerch 1.2.1
 
 ### English

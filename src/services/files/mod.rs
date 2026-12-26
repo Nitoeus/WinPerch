@@ -4,6 +4,7 @@ pub mod clips;
 pub mod convert;
 pub mod drop;
 mod duplicate;
+mod flash;
 pub mod held;
 pub mod kept;
 pub mod marks;

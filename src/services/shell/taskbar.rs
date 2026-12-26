@@ -185,6 +185,11 @@ fn room(strip: RECT) -> Option<RECT> {
     unsafe { GetMonitorInfoW(MonitorFromPoint(middle, MONITOR_DEFAULTTONEAREST), &mut info) }.as_bool().then_some(info.rcWork)
 }
 
+/// Where the area for windows ends on the screen of this strip.
+pub fn area_end(strip: RECT) -> Option<i32> {
+    room(strip).map(|r| r.bottom)
+}
+
 /// Do maximised windows stay out of this strip?
 pub fn is_free(strip: RECT) -> bool {
     room(strip).is_none_or(|r| r.bottom <= strip.top)
@@ -200,7 +205,7 @@ fn set_room(at: RECT, bottom: i32, tell: bool) {
     }
 }
 
-/// If Explorer did not reserve room, narrows the area without it. Not a permanent setting. Not announced:
+/// If Explorer did not reserve room, or kept more than the strip, ends the area at the strip without it. Not a permanent setting. Not announced:
 /// when Explorer heard it, it reopened the area at once and windows went up and down.
 pub fn narrow(strip: RECT) {
     let Some(screen) = crate::sides::screens().into_iter().map(|s| s.rect).find(|r| r.left == strip.left && r.bottom == strip.bottom) else { return };

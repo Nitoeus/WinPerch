@@ -103,6 +103,8 @@ The keys open this instead of Windows' own tool; no Windows setting is changed. 
 
 Win+Print Screen takes the whole screen in use at once. In a full-screen game or video Print Screen and Win+Shift+S do the same, so the game is not minimised.
 
+A white light at the edges of what was taken tells that the picture is saved. It is not in the picture, and may not be visible over games in exclusive full screen.
+
 - **Edit:** draw arrows and boxes, blur an area. The result is a new file.
 - **Copy text:** copies the text in the picture, using Windows' own text recognition; the language must be installed in Windows.
 - **Pick a colour:** Ctrl+Shift+Print Screen. Click copies a code such as `#1E88E5`.

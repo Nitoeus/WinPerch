@@ -4,6 +4,7 @@
 pub mod bar;
 mod drag;
 mod fit;
+mod keep;
 mod menus;
 mod modules;
 mod motion;
@@ -39,7 +40,7 @@ use room::{Room, Step};
 use sides::Wires;
 use start::Menu;
 use wave::Wave;
-use std::sync::atomic::{AtomicIsize, Ordering};
+use std::sync::atomic::{AtomicIsize, AtomicU32, Ordering};
 use std::sync::mpsc::{Receiver, channel};
 use std::time::Instant;
 use windows::Win32::Foundation::*;
@@ -77,35 +78,31 @@ pub fn set(on: bool) {
     if on { begin() } else { close() }
 }
 
+/// Changes with every opening and closing we ask for: an earlier dock is then no longer reopened.
+static TURN: AtomicU32 = AtomicU32::new(0);
+
 pub fn begin() {
-    std::thread::spawn(|| {
-        let run = || {
+    let turn = TURN.fetch_add(1, Ordering::SeqCst) + 1;
+    std::thread::spawn(move || {
+        let wanted = || TURN.load(Ordering::SeqCst) == turn && sys::setting(SETTING) && find().is_none();
+        keep::open("dock", keep::PAUSE, wanted, || {
             window::run(CLASS, |hwnd| {
                 let mut d = Dock::new(hwnd);
                 d.start();
                 Ok(Box::new(d))
             })
-        };
-        while sys::setting(SETTING) && find().is_none() {
-            match std::panic::catch_unwind(run) {
-                Ok(Ok(())) => return,
-                Ok(Err(e)) => log::line(&format!("dock closed: {e}")),
-                // Do not carry on from a half-done state: the supervisor brings the taskbar back and reopens
-                // everything.
-                Err(_) => std::process::exit(1),
-            }
-            taskbar::restore();
-            std::thread::sleep(std::time::Duration::from_secs(5));
-        }
+            .inspect_err(|_| taskbar::restore())
+        });
     });
 }
 
 /// Closes the dock and waits until the Windows taskbar is back.
 pub fn close() {
+    TURN.fetch_add(1, Ordering::SeqCst);
     let until = Instant::now() + std::time::Duration::from_secs(2);
     if let Some(h) = find() {
         unsafe {
-            let _ = PostMessageW(Some(h), WM_CLOSE, WPARAM(0), LPARAM(0));
+            let _ = PostMessageW(Some(h), WM_CLOSE, WPARAM(window::OURS), LPARAM(0));
         }
     }
     while (find().is_some() || taskbar::hidden()) && Instant::now() < until {
@@ -259,6 +256,7 @@ impl Dock {
     }
 
     fn start(&mut self) {
+        window::refuse_closing();
         let main = self.side.is_none();
         if main {
             taskbar::hide();
@@ -331,7 +329,7 @@ impl Dock {
                 // A screen was removed or became the main screen. If the main dock's screen is temporarily
                 // gone, it looks again.
                 if self.side.is_some() {
-                    let _ = PostMessageW(Some(self.hwnd), WM_CLOSE, WPARAM(0), LPARAM(0));
+                    let _ = PostMessageW(Some(self.hwnd), WM_CLOSE, WPARAM(window::OURS), LPARAM(0));
                 } else {
                     self.timer(T_LAYOUT, 1000);
                 }
@@ -353,7 +351,7 @@ impl Dock {
                 self.own_windows = sys::setting(sides::OWN_WINDOWS);
                 self.tucks = sides::mode(&screen.name, screen.main) == sides::Mode::Tuck;
                 self.apply_apps();
-                self.room.renew();
+                self.room.renew((!self.tucks).then(|| self.strip().top));
                 self.fit = Fit::default();
                 self.fill = self.tucks;
                 if self.tucks {
@@ -440,6 +438,7 @@ impl Dock {
             }
             return;
         }
+        self.give_back();
         match self.room.next(taskbar::is_free(self.strip()), Instant::now()) {
             Step::Fine => {}
             Step::Ask => {
@@ -455,6 +454,21 @@ impl Dock {
             }
         }
         self.fit_windows();
+    }
+
+    /// The dock became lower: the room it no longer needs goes to the windows, and those already maximised follow.
+    fn give_back(&mut self) {
+        let old = self.room.old().to_vec();
+        if old.is_empty() {
+            return;
+        }
+        let strip = self.strip();
+        if taskbar::area_end(strip).is_some_and(|end| self.room.too_much(end)) {
+            taskbar::narrow(strip);
+            // Looks again whether Windows left it so.
+            self.timer(T_ROOM, 350);
+        }
+        self.fit.grow(self.monitor, self.screen, &old, strip.top);
     }
 
     /// Shortens windows overflowing under the dock; checks shortly whether they fit.

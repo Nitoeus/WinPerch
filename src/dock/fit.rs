@@ -38,8 +38,13 @@ fn new_bottom(r: RECT, screen: RECT, limit: i32, zoomed: bool) -> Option<i32> {
     }
 }
 
-impl Fit {
-    /// Can this window be touched now?
+/// New bottom edge of a maximised window left at one of the `old` lines after the dock became lower.
+fn grown(r: RECT, screen: RECT, old: &[i32], limit: i32) -> Option<i32> {
+    let edge = (screen.left - r.left).clamp(0, 24);
+    old.contains(&(r.bottom - edge)).then_some(limit + edge)
+}
+
+impl Fit {    /// Can this window be touched now?
     fn may(&mut self, h: isize, now: Instant) -> bool {
         let (last, n) = self.asked.get(&h).copied().unwrap_or((now, 0));
         let since = now.duration_since(last);
@@ -53,6 +58,18 @@ impl Fit {
 
     /// `limit`: lowest line windows may reach. True if the window still overflows.
     pub fn one(&mut self, h: HWND, monitor: HMONITOR, screen: RECT, limit: i32) -> bool {
+        self.size(h, monitor, screen, |r, zoomed| new_bottom(r, screen, limit, zoomed))
+    }
+
+    /// Stretches maximised windows that stayed at one of the `old` lines down to `limit`.
+    pub fn grow(&mut self, monitor: HMONITOR, screen: RECT, old: &[i32], limit: i32) {
+        for h in windows() {
+            self.size(h, monitor, screen, |r, zoomed| if zoomed { grown(r, screen, old, limit) } else { None });
+        }
+    }
+
+    /// `bottom`: new bottom edge of a maximised or snapped window, None to leave it. True if it had to change.
+    fn size(&mut self, h: HWND, monitor: HMONITOR, screen: RECT, bottom: impl Fn(RECT, bool) -> Option<i32>) -> bool {
         unsafe {
             let zoomed = IsZoomed(h).as_bool();
             if !(zoomed || IsWindowArranged(h).as_bool()) || !IsWindowVisible(h).as_bool() || IsIconic(h).as_bool() || is_overlay(h) || MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST) != monitor {
@@ -68,7 +85,7 @@ impl Fit {
             if rest_shape(r, screen, zoomed, captioned) == View::Hidden {
                 return false;
             }
-            let Some(bottom) = new_bottom(r, screen, limit, zoomed) else { return false };
+            let Some(bottom) = bottom(r, zoomed) else { return false };
             if self.may(h.0 as isize, Instant::now()) {
                 let _ = SetWindowPos(h, None, 0, 0, r.right - r.left, bottom - r.top, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_ASYNCWINDOWPOS);
             }
@@ -78,17 +95,22 @@ impl Fit {
 
     /// All windows on the screen. True if one overflowed: check again shortly.
     pub fn all(&mut self, monitor: HMONITOR, screen: RECT, limit: i32) -> bool {
-        extern "system" fn add(h: HWND, all: LPARAM) -> BOOL {
-            unsafe { (*(all.0 as *mut Vec<HWND>)).push(h) };
-            true.into()
-        }
-        let mut all: Vec<HWND> = Vec::new();
-        unsafe {
-            let _ = EnumWindows(Some(add), LPARAM(&mut all as *mut _ as isize));
-        }
+        let all = windows();
         self.asked.retain(|h, _| all.iter().any(|x| x.0 as isize == *h));
         all.into_iter().filter(|h| self.one(*h, monitor, screen, limit)).count() > 0
     }
+}
+
+fn windows() -> Vec<HWND> {
+    extern "system" fn add(h: HWND, all: LPARAM) -> BOOL {
+        unsafe { (*(all.0 as *mut Vec<HWND>)).push(h) };
+        true.into()
+    }
+    let mut all: Vec<HWND> = Vec::new();
+    unsafe {
+        let _ = EnumWindows(Some(add), LPARAM(&mut all as *mut _ as isize));
+    }
+    all
 }
 
 #[cfg(test)]
@@ -110,6 +132,17 @@ mod tests {
         assert_eq!(new_bottom(at(2552, -279, 6408, 1780), SIDE, SIDE.bottom, true), Some(1897));
         assert_eq!(new_bottom(at(2552, -279, 6408, 1897), SIDE, SIDE.bottom, true), None);
         assert_eq!(new_bottom(at(2550, -271, 4490, 900), SIDE, SIDE.bottom, false), None);
+    }
+
+    #[test]
+    fn windows_left_at_the_old_line_follow_a_lower_dock() {
+        let at = |l, b| RECT { left: l, top: -268, right: 6408, bottom: b };
+        // With its invisible border, and borderless.
+        assert_eq!(grown(at(2552, 1789), SIDE, &[1781], 1803), Some(1811));
+        assert_eq!(grown(at(2560, 1781), SIDE, &[1781], 1803), Some(1803));
+        // Already in place, or ending somewhere of its own choice.
+        assert_eq!(grown(at(2552, 1811), SIDE, &[1781], 1803), None);
+        assert_eq!(grown(at(2552, 1500), SIDE, &[1781], 1803), None);
     }
 
     #[test]
@@ -169,7 +202,11 @@ mod tests {
                 assert_eq!(rect(big).bottom, limit + edge);
                 assert!(IsZoomed(big).as_bool() && !f.all(screen.handle, s, limit));
                 assert!((rect(free), rect(game)) == (loose, s));
-                assert!(Fit::default().all(screen.handle, s, s.bottom));
+                // The dock became lower.
+                Fit::default().grow(screen.handle, s, &[limit], limit + 30);
+                turn();
+                assert_eq!(rect(big).bottom, limit + 30 + edge);
+                assert!((rect(free), rect(game)) == (loose, s));                assert!(Fit::default().all(screen.handle, s, s.bottom));
                 turn();
                 assert_eq!(rect(big), was);
                 for h in [big, free, game] {

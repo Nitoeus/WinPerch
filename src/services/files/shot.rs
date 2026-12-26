@@ -2,7 +2,7 @@
 //! Selection is done over a frozen image of the screen.
 
 use crate::image::Pixels;
-use super::duplicate;
+use super::{duplicate, flash};
 use crate::service::{News, Outbox};
 use crate::i18n;
 use crate::{clips, focus, image, log, sides};
@@ -100,7 +100,9 @@ fn take(what: What, owner: isize) -> Result<Option<Shot>> {
     };
     let (w, h, px) = canvas.cut(part);
     drop(canvas);
-    keep(&folder(), &name(), owner, w, h, &px).map(Some)
+    let shot = keep(&folder(), &name(), owner, w, h, &px)?;
+    flash::show(if what == What::All { sides::screens().into_iter().map(|s| s.rect).collect() } else { vec![part] });
+    Ok(Some(shot))
 }
 
 /// Saves as a new file and puts it on the clipboard.

@@ -140,6 +140,8 @@ bizimki Ctrl+Print Screen ile açılır. Alt+Print Screen her zaman Windows'undu
 
 Win+Print Screen kullanılan ekranın tamamını hemen alır. Tam ekran oyun ve videoda Print Screen ile Win+Shift+S de böyle yapar; oyun simge durumuna küçülmez.
 
+Alınan yerin kenarlarında parlayan beyaz ışık görüntünün kaydedildiğini gösterir. Görüntüde çıkmaz; ekranı tamamen kendine alan (exclusive) oyunlarda görünmeyebilir.
+
 - **Düzenle**: ok ve kutu çizer, seçilen yeri bulanıklaştırır. Ctrl+Z geri alır, Enter kaydeder, Esc kapatır. Sonuç yeni dosya olarak kaydedilir ve panoya konur, asıl görüntü değişmez.
 - **Yazı al**: görüntüdeki yazıyı panoya kopyalar. Windows'un kendi tanıyıcısını kullanır; dilin Windows'ta kurulu olması gerekir.
 - **Renk seç**: sayfadan ya da Ctrl+Shift+Print Screen ile açılır. İmlecin yanındaki büyüteç noktayı gösterir, ok tuşları bir piksel kaydırır; tıklayınca `#1E88E5` gibi renk kodu panoya kopyalanır, Esc vazgeçer.

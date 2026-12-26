@@ -29,6 +29,9 @@ pub const WM_SHOOT: u32 = WM_APP + 12;
 /// To the perch: another of our programs takes a picture of the screen; stay out of it (wParam 0) or come back (1).
 pub const WM_PICTURES: u32 = WM_APP + 13;
 
+/// wParam of a `WM_CLOSE` that comes from us; see `refuse_closing`.
+pub const OURS: usize = 0x5750;
+
 /// Sends news to another window of the program; nothing happens if that window does not exist.
 pub fn tell(class: PCWSTR, msg: u32, wp: usize) {
     unsafe {
@@ -64,11 +67,17 @@ thread_local! {
     static WINDOW: Cell<HWND> = const { Cell::new(HWND(std::ptr::null_mut())) };
     static WINDOWS_TOLD: Cell<bool> = const { Cell::new(false) };
     static ASKS: Cell<bool> = const { Cell::new(false) };
+    static STAYS: Cell<bool> = const { Cell::new(false) };
 }
 
 /// While on, closing the window only tells the program (`WM_CLOSE`): there is something unsaved to ask about.
 pub fn ask_before_closing(on: bool) {
     ASKS.set(on);
+}
+
+/// Alt+F4 and other programs cannot close this thread's window; only a `WM_CLOSE` with `OURS` does.
+pub fn refuse_closing() {
+    STAYS.set(true);
 }
 
 pub fn run(class: PCWSTR, make: impl FnOnce(HWND) -> Result<Box<dyn Program>>) -> Result<()> {
@@ -152,6 +161,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
             }
             // Signing out waits too; Windows shows which window it waits for.
             WM_QUERYENDSESSION if ASKS.get() => return LRESULT(0),
+            WM_CLOSE if STAYS.get() && wp.0 != OURS => return LRESULT(0),
             WM_CLOSE if ASKS.get() => {}
             WM_DESTROY => {
                 PostQuitMessage(0);
