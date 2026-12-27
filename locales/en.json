@@ -758,6 +758,7 @@
   "dock.system.disk_management": "Disk Management",
   "dock.system.computer_management": "Computer Management",
   "dock.system.as_administrator": "{name} (Admin)",
+  "dock.system.control_panel": "Control Panel",
   "dock.system.file_explorer": "File Explorer",
   "dock.system.run": "Run",
   "dock.system.shut_down_or_sign_out": "Shut down or sign out",

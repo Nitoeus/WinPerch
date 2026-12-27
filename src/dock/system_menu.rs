@@ -1,4 +1,5 @@
-//! Right click on the Start button: the menu Windows opens there and with Win+X, in the same order.
+//! Right click on the Start button: the menu Windows opens there and with Win+X, in the same order, plus the
+//! Control Panel.
 
 use super::start::power;
 use super::*;
@@ -18,9 +19,10 @@ const SYSTEM: [Link; 8] = [
     ('\u{E977}', "dock.system.computer_management", "compmgmt.msc"),
 ];
 
-const DAILY: [Link; 4] = [
+const DAILY: [Link; 5] = [
     (TASKS_ICON, "perch.pages.stats.task_manager", TASKS),
     ('\u{E713}', "dock.start.place.windows_settings", "ms-settings:"),
+    ('\u{E90F}', "dock.system.control_panel", "control.exe"),
     ('\u{EC50}', "dock.system.file_explorer", "explorer.exe"),
     ('\u{E751}', "dock.system.run", "shell:::{2559a1f3-21d7-11d4-bdaf-00c04f60b9f0}"),
 ];

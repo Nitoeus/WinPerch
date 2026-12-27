@@ -265,7 +265,7 @@ impl Menu {
         let Some(h) = self.hit(part) else { return };
         match &h.icon {
             Some(p) => g.image(p, r, 0.0),
-            None => g.icon(h.kind.glyph(), r, r.w as u32 * 7, t.dim),
+            None => g.icon(h.glyph(), r, r.w as u32 * 7, t.dim),
         }
     }
 }

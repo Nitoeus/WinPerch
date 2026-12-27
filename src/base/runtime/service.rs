@@ -6,7 +6,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::mpsc::Sender;
 use std::time::{Duration, Instant};
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
-use windows::Win32::System::WinRT::{RO_INIT_MULTITHREADED, RoInitialize};
+use windows::Win32::System::WinRT::{RO_INIT_MULTITHREADED, RO_INIT_SINGLETHREADED, RO_INIT_TYPE, RoInitialize};
 use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_APP};
 
 pub const WM_NEWS: u32 = WM_APP + 1;
@@ -80,10 +80,20 @@ impl Outbox {
 }
 
 /// If `body` returns Ok the service is done; on error or panic it is called again.
-pub fn spawn(name: &'static str, mut body: impl FnMut() -> windows::core::Result<()> + Send + 'static) {
+pub fn spawn(name: &'static str, body: impl FnMut() -> windows::core::Result<()> + Send + 'static) {
+    start(name, RO_INIT_MULTITHREADED, body);
+}
+
+/// Like `spawn`, for a service that asks the shell for icons: Windows reads those of web shortcuts, such as Steam
+/// games, only on a single-threaded apartment and gives a blank page elsewhere.
+pub fn spawn_single(name: &'static str, body: impl FnMut() -> windows::core::Result<()> + Send + 'static) {
+    start(name, RO_INIT_SINGLETHREADED, body);
+}
+
+fn start(name: &'static str, apartment: RO_INIT_TYPE, mut body: impl FnMut() -> windows::core::Result<()> + Send + 'static) {
     let run = move || {
         unsafe {
-            let _ = RoInitialize(RO_INIT_MULTITHREADED);
+            let _ = RoInitialize(apartment);
         }
         let mut wait = Duration::from_millis(500);
         loop {

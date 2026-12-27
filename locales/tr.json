@@ -758,6 +758,7 @@
   "dock.system.disk_management": "Disk Yönetimi",
   "dock.system.computer_management": "Bilgisayar Yönetimi",
   "dock.system.as_administrator": "{name} (Yönetici)",
+  "dock.system.control_panel": "Denetim Masası",
   "dock.system.file_explorer": "Dosya Gezgini",
   "dock.system.run": "Çalıştır",
   "dock.system.shut_down_or_sign_out": "Kapat veya oturumu kapat",

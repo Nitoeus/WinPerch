@@ -127,7 +127,7 @@ fn results(g: &mut Gfx, s: &Scene) {
         let icon = plate::grown(Rect::new(r.x + 12.0, r.y + 10.0, 24.0, 24.0), over);
         match &h.icon {
             Some(p) => g.image(p, icon, 0.0),
-            None => g.icon(if h.kind == Kind::File { '\u{E8A5}' } else { h.kind.glyph() }, icon, 180, if h.kind == Kind::Answer { s.accent() } else { t.dim }),
+            None => g.icon(if h.kind == Kind::File && !search::is_package(&h.target) { '\u{E8A5}' } else { h.glyph() }, icon, 180, if h.kind == Kind::Answer { s.accent() } else { t.dim }),
         }
         let hint = if picked { 110.0 } else { 0.0 };
         g.text(&h.name, Rect::new(r.x + 48.0, r.y + 4.0, r.w - 64.0 - hint, 20.0), STRONG, t.ink);

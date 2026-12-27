@@ -1,7 +1,7 @@
 //! Searching apps, files and Windows settings. The index is kept in memory.
 
 use crate::image::{self, Pixels};
-use crate::service::{News, Outbox, spawn};
+use crate::service::{News, Outbox, spawn_single};
 use crate::own::{self, Own};
 use crate::recent;
 use crate::typo;
@@ -57,6 +57,13 @@ pub struct Hit {
     pub icon: Option<Arc<Pixels>>,
 }
 
+impl Hit {
+    /// Shown while there is no icon.
+    pub fn glyph(&self) -> char {
+        if self.kind == Kind::File && is_package(&self.target) { '\u{E7B8}' } else { self.kind.glyph() }
+    }
+}
+
 /// Contents of the start menu.
 #[derive(Clone, Default)]
 pub struct Catalog {
@@ -92,7 +99,7 @@ pub fn send(cmd: Cmd) {
     static SERVICE: OnceLock<Sender<Cmd>> = OnceLock::new();
     let tx = SERVICE.get_or_init(|| {
         let (tx, rx) = channel();
-        spawn("search", move || run(&rx));
+        spawn_single("search", move || run(&rx));
         tx
     });
     let _ = tx.send(cmd);
@@ -443,9 +450,25 @@ pub fn shell_icon(target: &str) -> Option<Arc<Pixels>> {
     shell_icon_at(target, 48)
 }
 
+/// Installer package of a store app.
+pub fn is_package(target: &str) -> bool {
+    Path::new(target).extension().is_some_and(|e| ["msix", "msixbundle", "appx", "appxbundle"].iter().any(|p| e.eq_ignore_ascii_case(p)))
+}
+
+/// Does a program open files like this one?
+fn has_opener(target: &str) -> bool {
+    let Some(e) = Path::new(target).extension() else { return false };
+    let mut len = 0;
+    unsafe { AssocQueryStringW(ASSOCF_INIT_IGNOREUNKNOWN, ASSOCSTR_PROGID, &HSTRING::from(format!(".{}", e.to_string_lossy())), None, None, &mut len) }.is_ok()
+}
+
 fn shell_icon_at(target: &str, pixels: i32) -> Option<Arc<Pixels>> {
     if let Some(o) = Own::of_target(target) {
         return o.icon(pixels as u32);
+    }
+    // Without App Installer Windows has only a blank page for these; our own glyph says more.
+    if is_package(target) && !has_opener(target) {
+        return None;
     }
     unsafe {
         let item: IShellItem = SHCreateItemFromParsingName(&HSTRING::from(target), None).ok()?;
@@ -506,6 +529,36 @@ mod tests {
     }
 
     use super::*;
+
+    /// Steam games are such shortcuts. On a thread of the other kind this is a blank page.
+    #[test]
+    fn web_shortcuts_have_their_own_icon() {
+        let path = std::env::temp_dir().join(format!("winperch-icon-{}.url", std::process::id()));
+        let program = format!("{}\\regedit.exe", crate::sys::windows_dir());
+        std::fs::write(&path, format!("[InternetShortcut]\r\nURL=steam://rungameid/1\r\nIconIndex=0\r\nIconFile={program}\r\n")).unwrap();
+        let (tx, rx) = channel();
+        let link = path.display().to_string();
+        spawn_single("test-icons", move || {
+            let _ = tx.send((shell_icon(&link), shell_icon(&program)));
+            Ok(())
+        });
+        let got = rx.recv_timeout(Duration::from_secs(20));
+        std::fs::remove_file(&path).unwrap();
+        let (link, program) = got.unwrap();
+        let (link, program) = (link.unwrap(), program.unwrap());
+        // Windows may round a shade differently; a blank page is far off.
+        let far = link.bgra.iter().zip(program.bgra.iter()).map(|(a, b)| a.abs_diff(*b)).max();
+        assert_eq!(link.bgra.len(), program.bgra.len());
+        assert!(far.is_some_and(|d| d <= 2), "{far:?}");
+    }
+
+    #[test]
+    fn packages_have_their_own_glyph() {
+        let hit = |target: &str, kind| Hit { name: String::new(), detail: String::new(), target: target.into(), kind, icon: None };
+        assert_eq!(hit("C:\\a\\Setup-x64.MSIX", Kind::File).glyph(), '\u{E7B8}');
+        assert_eq!(hit("C:\\a\\notes.txt", Kind::File).glyph(), Kind::File.glyph());
+        assert_eq!(hit("C:\\a.msix", Kind::App).glyph(), Kind::App.glyph());
+    }
 
     fn entry(name: &str, kind: Kind) -> Entry {
         Entry { name: name.into(), key: fold(name), also: Vec::new(), target: name.into(), kind }

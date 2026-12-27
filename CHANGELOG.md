@@ -1,5 +1,19 @@
 # Changelog · Sürüm geçmişi
 
+## WinPerch 1.3.1
+
+### English
+
+- **Fixed:** Steam games and other web shortcuts had a blank page instead of their icon in the start menu and in search
+- **Fixed:** store app packages such as `.msix` had a blank page when no program opens them. They now have a package icon
+- **Dock:** right click on the Start button has the Control Panel
+
+### Türkçe
+
+- **Düzeltildi:** Steam oyunları ve öteki web kısayolları, başlat menüsünde ve aramada simgeleri yerine boş kağıt gösteriyordu
+- **Düzeltildi:** `.msix` gibi mağaza uygulaması paketleri, onları açan bir program yoksa boş kağıt gösteriyordu. Artık paket simgesi gösteriyor
+- **Dock:** Başlat düğmesine sağ tıkta Denetim Masası var
+
 ## WinPerch 1.3.0
 
 ### English
