@@ -9,8 +9,8 @@ use crate::theme::Theme;
 
 const BLACK: Color = Color::hex(0x000000);
 
-/// A card: lighter than the glass, without a line around it. On a light background it also casts a faint shadow, so it
-/// stands out even on pure white.
+/// A card: lighter than the glass, with a barely visible line around it. On a light background it also casts a faint
+/// shadow, so it stands out even on pure white.
 pub fn card(g: &Gfx, t: &Theme, r: Rect, radius: f32) {
     if t.light {
         for (d, dark) in [(2.0, 0.018), (1.0, 0.035)] {
@@ -19,6 +19,7 @@ pub fn card(g: &Gfx, t: &Theme, r: Rect, radius: f32) {
         }
     }
     g.fill(r, radius, t.board());
+    g.edge(r, radius, 0.0, t.edge());
 }
 
 /// A card, or the same place filled with a colour while it is on.

@@ -277,6 +277,7 @@ impl Menu {
             g.fill(Rect::new(body.x + body.w - 5.0, body.y + RADIUS + k * (self.top - late), 3.0, k * body.h), 1.5, t.veil.a(0.25));
         }
         g.pop_clip();
+        g.edge(body, RADIUS, 0.0, t.edge());
     }
 
     /// Rows of the open page, `down` from their places.

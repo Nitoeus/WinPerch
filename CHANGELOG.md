@@ -1,5 +1,15 @@
 # Changelog · Sürüm geçmişi
 
+## WinPerch 1.3.2
+
+### English
+
+- **Look:** the Perch, the dock, its panels, right click menus and cards have a very faint line around them, so they stand out from what is behind
+
+### Türkçe
+
+- **Görünüm:** Perch, dock, panelleri, sağ tık menüleri ve kartların çevresinde çok hafif bir çizgi var; böylece arkalarındakinden ayrılıyorlar
+
 ## WinPerch 1.3.1
 
 ### English

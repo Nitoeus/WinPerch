@@ -331,6 +331,7 @@ pub fn draw(g: &mut Gfx, s: &Scene, l: &Layout, m: &Motion) {
         g.shifted(0.0, 12.0 * (1.0 - fade), |g| inside(g, s, t, l, p));
         g.alpha = 1.0;
         g.pop_clip();
+        g.edge(body, r, 0.0, t.edge());
     }
     let all = ground(s.style, bar, g.scale());
     g.body(all, radius, 0.0, theme::glass(t));
@@ -352,6 +353,9 @@ pub fn draw(g: &mut Gfx, s: &Scene, l: &Layout, m: &Motion) {
         g.fill(Rect::new((r.x + r.w).round() - 1.5, bar.y + bar.h * 0.2, 3.0, bar.h * 0.6), 1.5, t.accent());
     }
     g.pop_clip();
+    // Across the whole screen only the top line is seen; the sides stay beyond it.
+    let lined = if s.style == DockStyle::Full { Rect::new(all.x - BEYOND, all.y, all.w + 2.0 * BEYOND, all.h) } else { all };
+    g.edge(lined, radius, 0.0, t.edge());
     if let Some((r, text)) = label(g, s, l, bar.y) {
         // The label appears together with its button's background.
         let at = l.items.iter().filter(|(_, i)| !i.floats()).position(|(_, i)| s.hover == Some(*i));

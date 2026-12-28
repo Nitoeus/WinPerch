@@ -423,6 +423,19 @@ impl Gfx {
         self.bodies.borrow_mut().push(path.cast().ok());
     }
 
+    /// Thinnest line along the inside of a body's edge. A body joined to the top edge has none there.
+    pub fn edge(&self, r: Rect, radius: f32, shoulder: f32, c: Color) {
+        let width = self.scale.floor().max(1.0) / self.scale;
+        let d = width / 2.0;
+        if r.w <= width || r.h <= width || c.3 <= 0.0 {
+            return;
+        }
+        // The shoulders curve the other way: moved up, they stay the same distance from the body's edge.
+        let (inner, shoulder) = if shoulder > 0.0 { (Rect::new(r.x + d, r.y - d, r.w - width, r.h), shoulder + d) } else { (r.inset(d), 0.0) };
+        let Ok(path) = self.outline(inner, (radius - d).max(0.0), shoulder) else { return };
+        unsafe { self.ctx.DrawGeometry(&path, self.paint(c), width, None) };
+    }
+
     /// Replaces instead of blending over: the shadow must not show through the glass and darken it.
     fn replace(&self, draw: impl FnOnce()) {
         unsafe {
@@ -484,8 +497,8 @@ impl Gfx {
             };
             let (out, inn) = (D2D1_SWEEP_DIRECTION_CLOCKWISE, D2D1_SWEEP_DIRECTION_COUNTER_CLOCKWISE);
             if shoulder > 0.0 {
-                sink.BeginFigure(v(l - sh, t), D2D1_FIGURE_BEGIN_FILLED);
-                sink.AddLine(v(rt + sh, t));
+                // Left open along the top: filled all the same, but `edge` draws no line there.
+                sink.BeginFigure(v(rt + sh, t), D2D1_FIGURE_BEGIN_FILLED);
                 arc(v(rt, t + sh), sh.max(0.01), inn);
             } else {
                 let top = radius.min(r.h / 2.0);
@@ -503,7 +516,7 @@ impl Gfx {
                 sink.AddLine(v(l, t + sh));
                 arc(v(l - sh, t), sh.max(0.01), inn);
             }
-            sink.EndFigure(D2D1_FIGURE_END_CLOSED);
+            sink.EndFigure(if shoulder > 0.0 { D2D1_FIGURE_END_OPEN } else { D2D1_FIGURE_END_CLOSED });
             sink.Close()?;
             Ok(path)
         }

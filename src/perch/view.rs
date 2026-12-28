@@ -528,6 +528,7 @@ pub fn draw(g: &mut Gfx, s: &Scene, now: &Shape, fade: f32) {
     }
     g.alpha = 1.0;
     g.pop_clip();
+    g.edge(body, now.radius, shoulder(now), t.edge().a(cast(now).strength));
 }
 
 pub fn rest(g: &mut Gfx, s: &Scene) {

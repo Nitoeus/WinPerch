@@ -109,6 +109,11 @@ impl Theme {
         flow::at(Part::Board as usize, self.plain_board())
     }
 
+    /// Thin line around glass bodies and cards; barely there.
+    pub fn edge(&self) -> Color {
+        self.veil.a(0.07)
+    }
+
     /// Under the cursor. Shines briefly when clicked.
     pub fn hover(&self) -> Color {
         self.veil.a(if self.light { 0.055 } else { 0.08 } * (1.0 + 1.8 * flow::pressed()))
