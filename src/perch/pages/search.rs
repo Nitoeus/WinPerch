@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::{actions, clips, own};
-use crate::search::{self, Kind};
+use crate::search::{self, Hit, Kind};
 use windows::Win32::UI::WindowsAndMessaging::{ASFW_ANY, AllowSetForegroundWindow};
 
 pub struct Search;
@@ -61,6 +61,7 @@ impl App {
     pub(in crate::perch) fn open_search(&mut self) {
         self.scene.query.clear();
         self.scene.hits.clear();
+        self.scene.looking = true;
         search::send(search::Cmd::Warm);
         self.ask();
         self.show(View::Search);
@@ -69,17 +70,48 @@ impl App {
 
     pub(in crate::perch) fn ask(&mut self) {
         self.query_id += 1;
-        self.scene.picked = 0;
+        (self.scene.picked, self.enter) = (0, None);
         search::send(search::Cmd::Query(self.query_id, self.scene.query.to_string(), self.out.clone()));
         self.dirty = true;
     }
 
-    /// Enter on the selected result: with Ctrl a file is shown in its folder, with Ctrl+Shift a program runs as
-    /// administrator.
+    /// Enter. Pressed before the answer is there, it counts as soon as that comes.
     pub(in crate::perch) fn launch_picked(&mut self, ctrl: bool) {
+        self.enter = Some((actions::admin_held(), ctrl));
+        if self.answered == self.query_id && !(self.scene.hits.is_empty() && self.scene.looking) {
+            self.enter_picked();
+        }
+    }
+
+    /// Opens the selected result: with Ctrl a file is shown in its folder, with Ctrl+Shift a program runs as
+    /// administrator.
+    fn enter_picked(&mut self) {
+        let Some((admin, ctrl)) = self.enter.take() else { return };
         let i = self.scene.picked;
         let file = self.scene.hits.get(i).is_some_and(|h| h.kind == Kind::File);
-        self.launch(i, if actions::admin_held() { How::Admin } else if ctrl && file { How::Reveal } else { How::Open });
+        self.launch(i, if admin { How::Admin } else if ctrl && file { How::Reveal } else { How::Open });
+    }
+
+    /// Results have come; `more`: the right ones may still follow.
+    pub(in crate::perch) fn found(&mut self, query: u64, hits: Vec<Hit>, more: bool) {
+        if query != self.query_id || self.scene.view != View::Search {
+            return;
+        }
+        let s = &mut self.scene;
+        if std::mem::replace(&mut self.answered, query) == query {
+            // A fuller answer to the same question: the selection stays on what it was on.
+            let was = s.hits.get(s.picked).and_then(|w| hits.iter().position(|h| h.target == w.target));
+            s.picked = was.unwrap_or(0);
+        }
+        let resized = hits.len() != s.hits.len();
+        (s.hits, s.looking) = (hits, more);
+        self.dirty = true;
+        if resized {
+            self.animate();
+        }
+        if !more {
+            self.enter_picked();
+        }
     }
 
     pub(in crate::perch) fn launch(&mut self, i: usize, how: How) {
@@ -113,7 +145,11 @@ impl App {
 fn results(g: &mut Gfx, s: &Scene) {
     let t = &s.theme();
     if s.hits.is_empty() {
-        let text = if s.query.trim().is_empty() { i18n::t("perch.pages.search.start_typing_what_you") } else { i18n::t("perch.pages.search.no_results_try_a") };
+        let text = i18n::t(match s.query.trim() {
+            "" => "perch.pages.search.start_typing_what_you",
+            _ if s.looking => "dock.start.searching",
+            _ => "perch.pages.search.no_results_try_a",
+        });
         return g.text(text, row(s.view, 0), BODY.align(Align::Center), t.dim);
     }
     for (i, h) in s.hits.iter().enumerate() {

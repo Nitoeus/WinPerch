@@ -1,7 +1,7 @@
 //! Recently added programs and recently opened files.
 
 use crate::search::{Hit, Kind, fold, shell_name};
-use crate::sys;
+use crate::{disk, sys};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -50,13 +50,14 @@ fn links() -> HashMap<String, i64> {
 /// When programs were added. Windows has no date for store apps: the moment they are first seen is written.
 pub fn added<'a>(apps: impl Iterator<Item = (&'a str, &'a str)>) -> HashMap<String, i64> {
     let path = crate::log::dir().join("recent-apps.txt");
-    let old = std::fs::read_to_string(&path).ok();
-    let now = merge(old.as_deref(), &links(), apps, sys::now());
+    let read = disk::read(&path);
+    let old = read.as_deref().filter(|t| !t.is_empty());
+    let now = merge(old, &links(), apps, sys::now());
     let mut lines: Vec<String> = now.iter().map(|(t, at)| format!("{at}\t{t}\n")).collect();
     lines.sort();
     let text = lines.concat();
-    if old.as_deref() != Some(&text) {
-        sys::write_safely(&path, &text);
+    if read.is_some_and(|old| old != text) {
+        disk::write(&path, &text);
     }
     now
 }

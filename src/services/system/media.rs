@@ -1,6 +1,7 @@
 //! Music/video playing in Windows (GSMTC). Works with events, does not poll.
 
 use crate::image::{self, Pixels};
+use crate::packed;
 use crate::service::{News, Outbox, spawn};
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender};
@@ -174,7 +175,7 @@ fn read_cover(p: &GlobalSystemMediaTransportControlsSessionMediaProperties) -> R
     let got = reader.LoadAsync(size)?.join()?;
     let mut bytes = vec![0; got as usize];
     reader.ReadBytes(&mut bytes)?;
-    image::decode_square(&bytes, 176)
+    packed::decode_square(&bytes, 176)
 }
 
 fn read_state(s: &Session, t: &Track) -> Result<Media> {

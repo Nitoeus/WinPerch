@@ -1,12 +1,15 @@
 //! Programs that come with WinPerch. Each runs from the same exe in a process of its own: while closed it takes no
 //! memory, and trouble in one does not reach the dock. The start menu, search and dock show them like any app.
 
-use crate::image::{self, Pixels};
-use crate::{commands, i18n, log, sys};
+use crate::image::Pixels;
+use crate::window::{ASKING, NOT_ASKING, WM_ASKING};
+use crate::{commands, editor, focus, i18n, log, packed, sys};
 use std::process::Command;
 use std::sync::Arc;
-use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
-use windows::Win32::UI::WindowsAndMessaging::{FindWindowExW, PostMessageW, WM_CLOSE};
+use std::time::{Duration, Instant};
+use windows::Win32::Foundation::{CloseHandle, HANDLE, HWND, LPARAM, WAIT_OBJECT_0, WPARAM};
+use windows::Win32::System::Threading::{OpenProcess, PROCESS_SYNCHRONIZE, WaitForSingleObject};
+use windows::Win32::UI::WindowsAndMessaging::{ASFW_ANY, AllowSetForegroundWindow, FindWindowExW, SMTO_ABORTIFHUNG, SendMessageTimeoutW, WM_CLOSE};
 use windows::core::{PCWSTR, w};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -105,7 +108,7 @@ impl Own {
             Own::Clock => include_bytes!("../../../assets/clock.png"),
             Own::Snip => include_bytes!("../../../assets/snip.png"),
         };
-        image::decode_square(png, side).inspect_err(|e| log::line(&format!("could not read the icon of {self:?}: {e}"))).ok()
+        packed::decode_square(png, side).inspect_err(|e| log::line(&format!("could not read the icon of {self:?}: {e}"))).ok()
     }
 
     pub fn of_target(target: &str) -> Option<Self> {
@@ -129,10 +132,6 @@ pub fn windows_of(class: PCWSTR) -> impl Iterator<Item = HWND> {
         last = unsafe { FindWindowExW(None, last, class, None) }.ok();
         last
     })
-}
-
-fn windows() -> impl Iterator<Item = HWND> {
-    ALL.into_iter().map(Own::class).chain([STICKY, TEXT_FILE]).flat_map(windows_of)
 }
 
 /// Starts this exe once more.
@@ -163,17 +162,65 @@ pub fn launch(target: String) {
     sys::open(target, false);
 }
 
-/// Asks their windows to close; one with something unsaved asks the user first.
-pub fn close_all() {
-    for h in windows() {
-        unsafe {
-            let _ = PostMessageW(Some(h), WM_CLOSE, WPARAM(0), LPARAM(0));
+/// Closes them all. One with something unsaved asks the user first, and that is waited for. False if one stays open.
+pub fn close_all() -> bool {
+    let classes: Vec<PCWSTR> = ALL.into_iter().map(Own::class).chain([STICKY, TEXT_FILE]).collect();
+    let running: Vec<Running> = classes.iter().flat_map(|c| windows_of(*c)).filter_map(Running::of).collect();
+    // A picture being drawn on lives in the program it was opened from: that one closes after it.
+    close(&[editor::CLASS]) && close(&classes) && running.iter().all(Running::ended)
+}
+
+/// Tells the windows of these classes to close and waits for what the user says. False if one stays.
+fn close(classes: &[PCWSTR]) -> bool {
+    /// One that was answered closes a moment later.
+    const SOON: Duration = Duration::from_secs(1);
+    /// One from an older version does not say whether it waits for an answer.
+    const UNTOLD: Duration = Duration::from_secs(30);
+    let send = |h: HWND, msg: u32| unsafe {
+        let mut answer = 0;
+        SendMessageTimeoutW(h, msg, WPARAM(0), LPARAM(0), SMTO_ABORTIFHUNG, 3000, Some(&mut answer));
+        answer as isize
+    };
+    let there = || classes.iter().flat_map(|c| windows_of(*c));
+    unsafe {
+        // The question has to come forward.
+        let _ = AllowSetForegroundWindow(ASFW_ANY);
+    }
+    there().collect::<Vec<_>>().into_iter().for_each(|h| _ = send(h, WM_CLOSE));
+    let mut since = Instant::now();
+    loop {
+        let said: Vec<isize> = there().collect::<Vec<_>>().into_iter().map(|h| send(h, WM_ASKING)).collect();
+        if said.is_empty() {
+            return true;
         }
+        if said.contains(&ASKING) {
+            since = Instant::now();
+        } else if since.elapsed() > if said.contains(&NOT_ASKING) { SOON } else { UNTOLD } {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(50));
     }
 }
 
-pub fn any_open() -> bool {
-    windows().next().is_some()
+/// A process of ours. Its file is in use until it has ended, which is a little after its window has closed.
+struct Running(HANDLE);
+
+impl Running {
+    fn of(h: HWND) -> Option<Self> {
+        unsafe { OpenProcess(PROCESS_SYNCHRONIZE, false, focus::process(h)) }.ok().map(Self)
+    }
+
+    fn ended(&self) -> bool {
+        unsafe { WaitForSingleObject(self.0, 5000) == WAIT_OBJECT_0 }
+    }
+}
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = CloseHandle(self.0);
+        }
+    }
 }
 
 #[cfg(test)]
@@ -194,5 +241,71 @@ mod tests {
         }
         assert_eq!(Own::of_class("WinPerch.TextFile"), Some(Own::Notes));
         assert_eq!((Own::of_target("winperch"), Own::of_option("--ui")), (None, None));
+    }
+
+    /// Real windows on a hidden desktop. Each has something unsaved and stands for the user too: some time after the
+    /// question it is answered with leaving or staying.
+    #[test]
+    #[ignore = "opens a hidden desktop"]
+    fn closing_waits_for_the_answer_of_the_user() {
+        use crate::window::{self, Program};
+        use windows::Win32::System::StationsAndDesktops::{CreateDesktopW, DESKTOP_CONTROL_FLAGS, HDESK, SetThreadDesktop};
+        use windows::Win32::UI::WindowsAndMessaging::{KillTimer, PostMessageW, SetTimer, WM_TIMER};
+        const THINKING_MS: u32 = 1500;
+        struct Unsaved(HWND, bool);
+        impl Program for Unsaved {
+            fn moving(&self) -> bool {
+                false
+            }
+            fn frame(&mut self) {}
+            fn on_message(&mut self, msg: u32, _: WPARAM, _: LPARAM) {
+                match msg {
+                    WM_CLOSE => unsafe {
+                        window::asking(true);
+                        SetTimer(Some(self.0), 1, THINKING_MS, None);
+                    },
+                    WM_TIMER => unsafe {
+                        let _ = KillTimer(Some(self.0), 1);
+                        window::asking(false);
+                        window::ask_before_closing(!self.1);
+                        if self.1 {
+                            let _ = PostMessageW(Some(self.0), WM_CLOSE, WPARAM(0), LPARAM(0));
+                        }
+                    },
+                    _ => {}
+                }
+            }
+        }
+        let desk = unsafe { CreateDesktopW(w!("WinPerchClosingTest"), None, None, DESKTOP_CONTROL_FLAGS(0), 0x1000_0000, None) }.unwrap().0 as isize;
+        let enter = move || unsafe { SetThreadDesktop(HDESK(desk as _)) }.unwrap();
+        let open = move |stay: bool, leaves: bool| {
+            let (there, go) = std::sync::mpsc::channel();
+            std::thread::spawn(move || {
+                enter();
+                let make = |hwnd: HWND| {
+                    window::ask_before_closing(true);
+                    there.send(hwnd.0 as isize).unwrap();
+                    Ok(Box::new(Unsaved(hwnd, leaves)) as Box<dyn Program>)
+                };
+                window::run(if stay { w!("WinPerch.StayTest") } else { w!("WinPerch.LeaveTest") }, make).unwrap();
+            });
+            go.recv().unwrap()
+        };
+        std::thread::spawn(move || {
+            enter();
+            let (first, second) = (open(false, true), open(false, true));
+            assert_ne!(first, second);
+            let t = Instant::now();
+            assert!(close(&[w!("WinPerch.LeaveTest")]) && t.elapsed() > Duration::from_millis(THINKING_MS as u64 - 100));
+            assert_eq!(windows_of(w!("WinPerch.LeaveTest")).count(), 0);
+            // Nothing is open.
+            assert!(close(&[w!("WinPerch.LeaveTest")]));
+            // The user goes on with it: it is still there, and the one who asked is told.
+            let h = open(true, false);
+            assert!(!close(&[w!("WinPerch.StayTest")]));
+            assert_eq!(windows_of(w!("WinPerch.StayTest")).map(|h| h.0 as isize).collect::<Vec<_>>(), [h]);
+        })
+        .join()
+        .unwrap();
     }
 }

@@ -68,7 +68,7 @@ impl Module for Bell {
         }
     }
 
-    fn label(&self, _: &Facts) -> String {
+    fn label(&self, _: &Facts, _: f32) -> String {
         i18n::t("dock.modules.bell.notifications").into()
     }
 

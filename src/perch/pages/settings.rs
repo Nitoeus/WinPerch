@@ -142,7 +142,7 @@ impl Page for Settings {
             Act::Set(o, v) => {
                 options::set(o, v);
                 // These buttons come and go: the bar is laid out again.
-                to_dock = Some(if matches!(o, Opt::Desktops | Opt::Tools | Opt::Quick) { 1 } else { 2 });
+                to_dock = Some(if matches!(o, Opt::Desktops | Opt::Tools) { 1 } else { 2 });
                 dock::winkey::sync();
                 app.play_preview();
             }
@@ -150,7 +150,6 @@ impl Page for Settings {
                 options::reset();
                 ALL.iter().for_each(|p| set_tab(p.view(), true));
                 reset_order();
-                to_dock = Some(2);
                 dock::winkey::sync();
             }
             Act::Tab(v) => {
@@ -237,22 +236,18 @@ impl Page for Settings {
         }
     }
 
-    fn scroll(&self, app: &mut App, up: bool) -> bool {
+    /// Also where everything fits: the volume must not change under the options.
+    fn wheel(&self, _: &Scene) -> bool {
+        true
+    }
+
+    fn scroll(&self, app: &mut App, up: bool) {
         let section = app.scene.section;
-        // The picker fits: the wheel must not change the volume over it either.
         if app.scene.tint.is_some() {
-            return true;
+            return;
         }
         let high = if section == Section::Look { look::HIGH } else { layout::laid(&app.scene, rows::groups(&app.scene)).high };
-        let last = layout::last_top(section, high);
-        if last == 0 {
-            return false;
-        }
-        let s = &mut app.scene;
-        s.top = if up { s.top.saturating_sub(1) } else { (s.top + 1).min(last) };
-        s.hover = None;
-        app.dirty = true;
-        true
+        app.roll(up, layout::last_top(section, high));
     }
 }
 

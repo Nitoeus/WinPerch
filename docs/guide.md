@@ -15,13 +15,13 @@
 - **Previews:** rest the pointer on an open app to see its windows live.
 - **Background apps:** the arrow button shows the tray icons; single, double and right clicks are passed on to the app.
 - **Every display:** each monitor has its own dock. Background apps are on the main display only.
-- **Volume:** the mouse wheel over the dock changes the volume, right click on the speaker mutes, left click opens the sound panel: output device and the volume of each app.
+- **Quick settings:** the network, sound, microphone and battery signs at the right are one button with one panel: Wi-Fi, Bluetooth, microphone, dark mode, night light (opens Windows' own setting), WinPerch settings, volume and, if the screen allows it, the brightness of that screen. Right click on the microphone sign turns the microphone off or on; a red dot means it is off.
+- **Volume:** the mouse wheel over the dock changes the volume, right click on the speaker mutes. The arrow beside the volume in quick settings opens the sound page: output device and the volume of each app.
+- **Network:** the arrow on the Wi-Fi button in quick settings opens the connection, the Wi-Fi switch and nearby networks. Click a known network to connect; the password of a new one is typed in Windows' own window.
 - **Sound bars:** off at first. When on, bars above the dock move with the sound: bass in the middle, treble at both ends (or bass on the left). Only what the speakers play is measured; the microphone is not used and nothing is recorded. They stop in full-screen games. Their look is chosen in Settings, **Sound bars**, with a live preview; **Your own** under Colour opens the colour picker.
-- **Quick settings:** Bluetooth, dark mode, microphone and night light. A red dot on the icon means the microphone is off.
-- **Network:** the connection, the Wi-Fi switch and nearby networks. Click a known network to connect; the password of a new one is typed in Windows' own window.
 - **Notifications:** the bell lists Windows notifications. Click opens the app, the cross removes one, **Clear all** removes all.
 - **Virtual desktops:** each dot is a desktop, the long one is the current one. Click to switch, add or close.
-- **WinPerch apps:** a button that opens Calc, Paint, Notes, Pictures, Clock and Snip.
+- **WinPerch apps:** a button that opens Calc, Paint, Notes, Pictures, Clock and Snip. Off at first; turn it on in Settings, Dock.
 - **Calendar:** click the clock.
 - **Update mark:** appears only when a newer WinPerch is out, and opens the update page.
 - **Desktop:** the thin line at the far right shows the desktop; click again to bring the windows back. Hold a dragged file or folder on it for a moment to show the desktop and drop it there.
@@ -37,11 +37,11 @@ Calculations (`125*8`, `(3.5+2)/4`, `2^10`, `200+%15`) show the result at the to
 Units and currencies are converted too, such as `5 mil km`, `100 f c` or `20 usd eur`.
 
 - **Home:** pinned apps, folders, programs added in the last month and recent files.
-- **All programs:** in alphabetical order; the letters on the right jump to a section.
+- **All programs:** opened by the button at the top right, in alphabetical order; the letters on the right jump to a section.
 - **Folders:** made with the new folder button or by dropping one program on another. Click the name to rename.
 - **Right click:** pin to Start or to the dock, add to a folder, run as administrator, open the file location, open Windows' uninstall page. Copies the path of a file.
-- **Customise:** the brush button at the top right sets the icon size, menu size, first page and what is shown.
-- **Bottom row:** account, this PC, documents, downloads, pictures, Recycle Bin, Windows settings and power.
+- **Customise:** the brush in the search box sets the icon size, menu size, first page and what is shown.
+- **Bottom row:** account, this PC, documents, downloads, pictures, Recycle Bin, Windows settings and the power button: lock, sleep, restart, shut down.
 
 The install date of Store apps is not known: those that appear after WinPerch first ran count as new.
 
@@ -50,7 +50,7 @@ A keyboard hook is used for this: it only looks for the Win key pressed alone an
 
 ## WinPerch apps
 
-They are in the apps button on the dock, on the Apps page of the Perch, in the start menu and in search, and can be pinned. Each runs in its own window and uses no memory while closed.
+They are on the Apps page of the Perch, in the start menu and in search, and can be pinned to the dock; a button that opens them all can be added too (Settings, Dock). Each runs in its own window and uses no memory while closed.
 
 - **WinPerch Calc:** the four operations, percent, brackets, powers and square root, with buttons or the keyboard. Enter writes the result, Ctrl+C copies, Esc clears.
   The last 50 calculations stay at the side until the window closes. The converter (Ctrl+Tab) handles currency, length, weight, temperature, area, volume, speed and data size.
@@ -64,7 +64,7 @@ They are in the apps button on the dock, on the Apps page of the Perch, in the s
   - **Text files:** TXT, LOG and MD open in their own window. Encoding and line endings stay as they are. Files over 2 MB or that are not text are not opened.
 - **WinPerch Pictures:** browse a folder with the arrow keys. The wheel zooms, dragging moves; R and L rotate, C crops, P sends to Paint.
   Saved files do not keep photo details such as place and date. Only the first frame of an animated GIF is shown.
-- **WinPerch Clock:** alarms, a stopwatch with laps and world clocks. The Perch rings the alarm: the Clock window may be closed, but WinPerch must be running.
+- **WinPerch Clock:** alarms with the time and the next alarm on top, a stopwatch with laps and world clocks. The Perch rings the alarm: the Clock window may be closed, but WinPerch must be running.
   It does not ring while the computer is off or asleep; a missed alarm is reported later.
 - **WinPerch Snip:** takes an area or window, one display or all displays, at once or after 3, 5 or 10 seconds. The last six pictures in your screenshots folder are listed: edit, copy, copy the text or show in the folder. Also picks a colour from the screen.
   Arrow keys choose a picture, Enter edits it, Ctrl+C copies it, Esc gives up the countdown or closes.
@@ -92,7 +92,7 @@ Drop a file on the Perch at the top centre of the screen and choose a format. Th
 
 | Type | Can become |
 |---|---|
-| Picture | PNG, JPG, PDF (several pictures make one PDF), TIFF, BMP |
+| Picture | PNG, JPG, PDF (several pictures make one PDF), TIFF, BMP. All pages of a TIFF are converted: into one PDF or a folder of pictures |
 | Sound | MP3, M4A, WAV, FLAC |
 | Video | MP4, MP4 720p, MP3, M4A, WAV |
 | PDF | JPG, PNG (one picture per page) |
@@ -116,7 +116,7 @@ A white light at the edges of what was taken tells that the picture is saved. It
 
 ### Sound mixer
 
-The volume of each app is set separately, and clicking its icon mutes it. Open it from the **Volume** title in quick settings; the speaker on the dock has the same controls.
+The volume of each app is set separately, and clicking its icon mutes it. Open it with the arrow beside the volume, in the quick settings of the Perch or of the dock.
 
 ## Settings
 
@@ -126,7 +126,7 @@ Open them from the gear page of the Perch, the tray menu, or by right-clicking a
 - **Perch:** date, seconds and music, how it opens, first page, how it looks over a maximised window.
 - **Popups:** which ones are shown, and for how long.
 - **Tabs:** which pages are on the Perch (click) and their order (drag).
-- **Dock:** shape, hiding, icon growth, previews, unread counts, app names.
+- **Dock:** shape, hiding, icon growth, previews, unread counts, app names, and which buttons are on it.
 - **Sound bars:** look and motion of the bars.
 - **Displays:** Perch and dock for each monitor.
 - **Default apps:** see above.

@@ -71,7 +71,7 @@ impl App {
     }
 
     pub(super) fn on_key(&mut self, key: VIRTUAL_KEY) {
-        let ctrl = unsafe { GetKeyState(VK_CONTROL.0 as i32) } < 0;
+        let ctrl = keys::ctrl();
         if self.hex_key(key, ctrl) {
             return;
         }
@@ -90,8 +90,8 @@ impl App {
             VK_RETURN if self.scene.view == View::Apps => self.jot(),
             VK_RETURN => self.launch_picked(ctrl),
             VK_V if ctrl => {
-                if let Some(t) = crate::clips::take_text(self.hwnd.0 as isize) {
-                    self.scene.query.write(t.lines().next().unwrap_or("").chars(), MAX_QUERY);
+                if let Some(t) = crate::clips::take_line(self.hwnd.0 as isize) {
+                    self.scene.query.write(t.chars(), MAX_QUERY);
                     self.typed();
                 }
             }
@@ -120,7 +120,7 @@ impl App {
     }
 
     pub(super) fn typed(&mut self) {
-        self.dirty = true;
+        (self.dirty, self.scene.trouble) = (true, None);
         if self.scene.view == View::Search {
             self.ask();
         }
@@ -139,12 +139,12 @@ pub(super) fn raw_key(lp: LPARAM) -> Option<(VIRTUAL_KEY, bool)> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use view::{CANVAS_H, CANVAS_W};
 
     /// The perch itself on a hidden desktop, opening and closing for real, without its services.
-    fn on_a_hidden_desktop(name: &'static str, test: impl FnOnce(&mut App) + Send + 'static) {
+    pub fn on_a_hidden_desktop(name: &'static str, test: impl FnOnce(&mut App) + Send + 'static) {
         use windows::Win32::System::StationsAndDesktops::{CreateDesktopW, DESKTOP_CONTROL_FLAGS, SetThreadDesktop};
         use windows::Win32::System::WinRT::{RO_INIT_SINGLETHREADED, RoInitialize};
         let run = move || unsafe {

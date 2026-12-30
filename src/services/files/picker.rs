@@ -2,7 +2,7 @@
 
 use super::shot::{self, Canvas, both, fill, shift, write};
 use crate::service::{News, Outbox};
-use crate::{clips, focus, sides};
+use crate::{clips, focus, i18n, sides};
 use std::cell::RefCell;
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Gdi::*;
@@ -23,9 +23,27 @@ struct Look {
     /// Side of one magnified pixel.
     cell: i32,
     now: POINT,
+    /// The mouse button went down here, not before this was opened.
+    pressed: bool,
     active: bool,
     /// 0xRRGGBB
     done: Option<u32>,
+}
+
+/// A colour the user picked.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Picked {
+    /// 0xRRGGBB
+    pub color: u32,
+    /// Its code is on the clipboard.
+    pub copied: bool,
+}
+
+impl Picked {
+    /// What the user is told.
+    pub fn words(self) -> String {
+        i18n::tf(if self.copied { "perch.news.colour_copied" } else { "perch.news.colour_not_copied" }, &[("colour", &code(self.color))])
+    }
 }
 
 thread_local!(static LOOK: RefCell<Option<Look>> = const { RefCell::new(None) });
@@ -33,15 +51,11 @@ thread_local!(static LOOK: RefCell<Option<Look>> = const { RefCell::new(None) })
 /// Lets the user pick; always sends a `News::Color` at the end. False if a screenshot is being taken.
 pub fn start(out: Outbox) -> bool {
     shot::on_own_thread("colour picker", out, |owner| {
-        let color = choose()?;
-        if let Some(c) = color {
-            clips::give_text(owner, &code(c));
-        }
-        Ok(color)
+        Ok(choose()?.map(|color| Picked { color, copied: clips::give_text(owner, &code(color)) }))
     }, News::Color)
 }
 
-pub fn code(c: u32) -> String {
+fn code(c: u32) -> String {
     format!("#{c:06X}")
 }
 
@@ -75,7 +89,7 @@ fn choose() -> Result<Option<u32>> {
         let mut now = POINT::default();
         let _ = GetCursorPos(&mut now);
         let cell = (12 * GetDpiForSystem() as i32 / 96).max(8);
-        LOOK.set(Some(Look { screen, screens: sides::screens().into_iter().map(|s| s.rect).collect(), cell, now, active: false, done: None }));
+        LOOK.set(Some(Look { screen, screens: sides::screens().into_iter().map(|s| s.rect).collect(), cell, now, pressed: false, active: false, done: None }));
         let module: HINSTANCE = GetModuleHandleW(None)?.into();
         RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(wndproc), hInstance: module, lpszClassName: CLASS, hCursor: LoadCursorW(None, IDC_CROSS)?, ..Default::default() });
         let made = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW, CLASS, w!("WinPerch"), WS_POPUP, at.left, at.top, at.right - at.left, at.bottom - at.top, None, None, Some(module), None);
@@ -111,16 +125,20 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
                 let Some(l) = l else { return };
                 let at = l.screen.at;
                 let before = l.card();
+                l.pressed |= msg == WM_LBUTTONDOWN;
                 l.now = POINT { x: lp.0 as i16 as i32 + at.left, y: (lp.0 >> 16) as i16 as i32 + at.top };
                 for r in [before, l.card()] {
                     let _ = InvalidateRect(Some(hwnd), Some(&shift(r, at)), false);
                 }
             }),
-            // On release: the click must not reach what is behind.
+            // On release: the click must not reach what is behind. The click that opened this may only end now.
+            WM_LBUTTONUP if !LOOK.with_borrow(|l| l.as_ref().is_some_and(|l| l.pressed)) => {}
             WM_LBUTTONUP => finish(hwnd, true),
             WM_RBUTTONUP => finish(hwnd, false),
             WM_KEYDOWN => match VIRTUAL_KEY(wp.0 as u16) {
                 VK_ESCAPE => finish(hwnd, false),
+                // Nor does a key that is still held from before.
+                VK_RETURN | VK_SPACE if lp.0 & 1 << 30 != 0 => {}
                 VK_RETURN | VK_SPACE => finish(hwnd, true),
                 VK_LEFT => nudge(-1, 0),
                 VK_RIGHT => nudge(1, 0),
@@ -213,7 +231,7 @@ mod tests {
 
     fn look(now: POINT) -> Look {
         let at = RECT { left: -100, top: 0, right: 500, bottom: 400 };
-        Look { screen: shot::tests::canvas(at), screens: vec![RECT { right: 0, ..at }, RECT { left: 0, ..at }], cell: 12, now, active: false, done: None }
+        Look { screen: shot::tests::canvas(at), screens: vec![RECT { right: 0, ..at }, RECT { left: 0, ..at }], cell: 12, now, pressed: false, active: false, done: None }
     }
 
     #[test]
@@ -249,6 +267,6 @@ mod tests {
         }
         let (w, h, px) = to.cut(to.at);
         std::fs::create_dir_all("target/screens").unwrap();
-        std::fs::write("target/screens/picker.png", crate::image::encode_png(w, h, &px).unwrap()).unwrap();
+        std::fs::write("target/screens/picker.png", crate::packed::encode_png(w, h, &px).unwrap()).unwrap();
     }
 }

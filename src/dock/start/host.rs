@@ -1,7 +1,7 @@
 //! The menu's link with the dock: opening, closing, keyboard, dragging and right click.
 
-use super::{After, Menu, Part, View};
-use crate::dock::bar::{Item, Scene};
+use super::{After, Menu, Part, View, power};
+use crate::dock::bar::{CANVAS_H, Item};
 use crate::dock::menus::into_folder;
 use crate::dock::{Dock, T_FRONT, T_PANEL, open, windows_start};
 use crate::pins::Pin;
@@ -9,8 +9,8 @@ use crate::popup::{self, Row, Spot};
 use crate::search::{self, Hit, Kind};
 use crate::i18n;
 use crate::sys;
-use crate::{actions, apps, clips, focus, own};
-use windows::Win32::Foundation::HWND;
+use crate::{actions, apps, clips, focus, keys, own};
+use windows::Win32::Foundation::{HWND, POINT};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
@@ -22,7 +22,7 @@ impl Dock {
         self.close_preview();
         // The bar below, a little room above.
         let room = (self.screen.bottom - self.screen.top) as f32 / self.scale - 84.0;
-        self.scene.menu = Some(Menu::new(room));
+        self.scene.menu = Some(Menu::new(room, self.width));
         self.come_from(Item::Start);
         self.wake();
         unsafe {
@@ -34,7 +34,7 @@ impl Dock {
         }
         self.ask();
         search::send(search::Cmd::Warm);
-        self.timer(T_PANEL, 60);
+        self.watch_outside();
         self.set_region();
     }
 
@@ -79,7 +79,7 @@ impl Dock {
     fn ask(&mut self) {
         self.queries += 1;
         let Some(m) = &mut self.scene.menu else { return };
-        (m.query, m.armed) = (self.queries, None);
+        m.asked(self.queries);
         self.dirty = true;
         let out = self.out.clone();
         search::send(if m.searching() { search::Cmd::Query(self.queries, m.text.trim().to_string(), out) } else { search::Cmd::Browse(self.queries, m.wanted(), m.pixels(self.scale), out) });
@@ -90,7 +90,7 @@ impl Dock {
             self.click_text(part);
         }
         let Some(m) = &mut self.scene.menu else { return };
-        let (before, pixels) = (m.view, m.pixels(self.scale));
+        let (before, pixels, entered) = (m.view, m.pixels(self.scale), m.entered());
         let after = m.press(part);
         let sharper = m.pixels(self.scale) != pixels;
         match after {
@@ -100,7 +100,7 @@ impl Dock {
                     self.ask();
                 }
             }
-            After::Close => self.close_menu(false),
+            After::Power => self.power_menu(),
             After::Copy(text) => {
                 // Stays open if the clipboard is busy: the result can be tried again.
                 if clips::give_text(self.hwnd.0 as isize, &text) {
@@ -108,18 +108,42 @@ impl Dock {
                 }
             }
             After::Open { target, app } => {
-                if actions::admin_held() && actions::elevates(&target) {
+                if entered.unwrap_or_else(actions::admin_held) && actions::elevates(&target) {
                     actions::open_as_admin(target.clone());
                 } else {
                     let front = self.came_from;
-                    self.launch(target.clone());
-                    self.launched = self.launched.take().map(|l| (l.0, l.1, front));
+                    self.launch(target.clone(), front);
                 }
                 if app {
                     search::send(search::Cmd::Used(target));
                 }
                 self.close_menu(false);
             }
+        }
+    }
+
+    /// Lock, sleep, restart and shut down, above their button.
+    fn power_menu(&mut self) {
+        let l = self.layout();
+        let Some((r, _)) = l.items.into_iter().find(|(_, i)| *i == Item::Menu(Part::Power)) else { return };
+        let x = self.screen.left + ((r.x + r.w) * self.scale) as i32;
+        let y = self.screen.bottom - ((CANVAS_H - r.y + 8.0) * self.scale) as i32;
+        let picked = popup::ask(self.hwnd, power::rows(), Spot::AboveEnd(POINT { x, y }));
+        self.set_hover(None, None);
+        if picked > 0 {
+            self.close_menu(false);
+            power::now(picked - 1);
+        }
+    }
+
+    pub(in crate::dock) fn menu_found(&mut self, query: u64, hits: Vec<Hit>, more: bool) {
+        let Some(m) = &mut self.scene.menu else { return };
+        let go = m.found(query, hits, more);
+        self.dirty = true;
+        match m.chosen().filter(|_| go) {
+            Some(part) => self.press_menu(part),
+            None if go => drop(m.entered()),
+            None => {}
         }
     }
 
@@ -151,8 +175,14 @@ impl Dock {
     pub(in crate::dock) fn menu_key(&mut self, key: VIRTUAL_KEY) {
         let Some(m) = &mut self.scene.menu else { return };
         let before = m.view;
-        let ctrl = unsafe { GetKeyState(VK_CONTROL.0 as i32) } < 0;
-        if let Some(asks) = m.caret_key(key, ctrl) {
+        if key == VK_V && keys::ctrl() {
+            self.dirty = true;
+            if clips::take_line(self.hwnd.0 as isize).is_some_and(|t| m.paste(&t)) {
+                self.ask();
+            }
+            return;
+        }
+        if let Some(asks) = m.caret_key(key, keys::ctrl()) {
             self.dirty = true;
             if asks {
                 self.ask();
@@ -167,9 +197,10 @@ impl Dock {
             VK_TAB if !m.searching() => m.show(if m.view == View::All { View::Home } else { View::All }),
             VK_RETURN if m.naming() => m.end_naming(),
             VK_RETURN => {
-                if let Some(p) = m.chosen() {
-                    return self.press_menu(p);
+                if let Some(p) = m.enter(actions::admin_held()) {
+                    self.press_menu(p);
                 }
+                return;
             }
             VK_ESCAPE if !m.back() => return self.close_menu(true),
             VK_ESCAPE => {}
@@ -183,9 +214,7 @@ impl Dock {
         let before = m.view;
         let asks = match char::from_u32(unit) {
             Some('\u{8}') if m.text.is_empty() && !m.naming() => {
-                if matches!(m.view, View::Folder(_) | View::Pick(_) | View::Options) {
-                    m.back();
-                }
+                m.back();
                 return self.menu_changed(before);
             }
             Some('\u{8}') => m.write(None),
@@ -232,7 +261,7 @@ impl Dock {
             _ => None,
         };
         let mut list: Vec<Row> = Vec::new();
-        let on_dock = |s: &Scene, t: &str| s.apps.iter().flat_map(|a| a.each()).any(|a| a.pinned && a.target == t);
+        let on_dock = hit.as_ref().is_some_and(|h| apps::pinned(&h.target) == Some(true));
         match (&hit, folder) {
             (_, Some(_)) => list.extend([Row::new(OPEN, '\u{E838}', i18n::t("dock.start.host.open")), Row::new(RENAME, '\u{E8AC}', i18n::t("dock.start.host.rename")), Row::line(), Row::new(UNGROUP, '\u{ECC9}', i18n::t("dock.start.host.ungroup"))]),
             (Some(h), _) if h.kind == Kind::App => {
@@ -246,7 +275,7 @@ impl Dock {
                 if let Part::Inside(_) = part {
                     list.push(Row::new(OUT, '\u{E74A}', i18n::t("dock.start.host.take_out_of_folder")));
                 }
-                list.push(Row::new(DOCK, '\u{E90E}', if on_dock(&self.scene, &h.target) { i18n::t("dock.start.host.unpin_from_dock") } else { i18n::t("dock.start.host.pin_to_dock") }));
+                list.push(Row::new(DOCK, '\u{E90E}', if on_dock { i18n::t("dock.start.host.unpin_from_dock") } else { i18n::t("dock.start.host.pin_to_dock") }));
                 // Our own programs come and go with WinPerch.
                 if !ours {
                     list.push(Row::line());
@@ -296,7 +325,7 @@ impl Dock {
                 }
                 return;
             }
-            PIN if m.pins.has(&target) => m.edit(|p| p.remove(&target)),
+            PIN if m.pins.has(&target) => m.unpin(&target),
             PIN => m.edit(|p| p.add(&target)),
             OUT => {
                 if let (Part::Inside(i), View::Folder(f)) = (part, m.view) {
@@ -304,25 +333,19 @@ impl Dock {
                 }
             }
             DOCK => {
-                let cmd = if on_dock(&self.scene, &target) { apps::Cmd::Unpin(target) } else { apps::Cmd::Pin(target) };
+                let cmd = if on_dock { apps::Cmd::Unpin(target) } else { apps::Cmd::Pin(target) };
                 let _ = self.wires.apps.send(cmd);
             }
             NEW => {
                 let f = m.make_folder();
-                m.edit(|p| p.toggle(f, &target));
-                let f = m.pins.tidy(f);
-                m.edit(|_| {});
-                m.show(View::Folder(f));
+                m.put_into(f, &target);
+                // It was made at the end.
+                m.show(View::Folder(m.pins.0.len() - 1));
                 m.start_naming();
             }
             id => {
-                let open = m.view;
-                m.edit(|p| {
-                    p.toggle(id - INTO, &target);
-                    p.tidy(id - INTO);
-                });
-                // When pins before it are deleted, the open folder's index may have changed.
-                if let View::Folder(_) = open {
+                m.put_into(id - INTO, &target);
+                if let View::Folder(_) = m.view {
                     m.show(View::Home);
                 }
             }

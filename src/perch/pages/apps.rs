@@ -97,7 +97,8 @@ impl App {
             self.scene.jots = tools::last_notes(NOTES);
             self.list_changed();
         } else {
-            self.say('\u{E783}', i18n::t("perch.pages.apps.couldnt_save"));
+            self.scene.trouble = Some(i18n::t("perch.pages.apps.couldnt_save"));
+            self.dirty = true;
         }
     }
 }

@@ -64,7 +64,7 @@ impl Page for Tasks {
 impl App {
     pub(in crate::perch) fn tasks_changed(&mut self) {
         tasks::sort(&mut self.scene.tasks);
-        tasks::save(&self.scene.tasks);
+        tasks::save(&mut self.scene.tasks);
         others::pass(self.hwnd, News::Tasks(self.scene.tasks.clone()));
         self.list_changed();
         self.ring();

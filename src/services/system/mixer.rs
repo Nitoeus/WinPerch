@@ -135,7 +135,8 @@ fn take(p: PWSTR) -> String {
     }
 }
 
-fn exe(pid: u32) -> Option<String> {
+/// Path of a process's program.
+pub fn exe(pid: u32) -> Option<String> {
     unsafe {
         let p = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
         let (mut buf, mut len) = ([0u16; 1024], 1024);

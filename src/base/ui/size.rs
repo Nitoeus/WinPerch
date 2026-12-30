@@ -5,7 +5,7 @@ use crate::gfx::Color;
 use crate::i18n;
 use crate::options::{self, Opt};
 use crate::sys;
-use crate::{hue, image, window};
+use crate::{hue, image, packed, window};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
 
@@ -290,7 +290,7 @@ fn picture_color(path: &std::path::Path) -> Option<[f32; 3]> {
     use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx};
     let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
     let bytes = std::fs::read(path).ok()?;
-    image::vivid(&*image::decode_square(&bytes, 96).ok()?)
+    image::vivid(&*packed::decode_square(&bytes, 96).ok()?)
 }
 
 #[cfg(test)]

@@ -1,7 +1,7 @@
 //! Times offered for a reminder.
 
 use crate::popup::Row;
-use crate::{i18n, tasks};
+use crate::{i18n, sys, tasks};
 
 const HOUR: usize = 21;
 const EVENING: usize = 22;
@@ -32,7 +32,7 @@ fn time(id: usize, now: i64) -> Option<i64> {
 /// Rows of a menu. `due`: the time already set; `own`: there is a place to type one.
 pub fn rows(due: Option<i64>, now: i64, own: bool) -> Vec<Row> {
     let named = [(HOUR, '\u{E823}', i18n::t("tools.notes.in_an_hour")), (EVENING, '\u{E708}', i18n::t("tools.notes.this_evening")), (MORNING, '\u{E706}', i18n::t("tools.notes.tomorrow_morning"))];
-    let mut all: Vec<Row> = named.into_iter().filter_map(|(id, icon, name)| time(id, now).map(|at| Row::new(id, icon, name).note(&clock(at)))).collect();
+    let mut all: Vec<Row> = named.into_iter().filter_map(|(id, icon, name)| time(id, now).map(|at| Row::new(id, icon, name).note(&sys::time_text(at.rem_euclid(DAY) / 60)))).collect();
     if own {
         all.push(Row::new(OWN, '\u{E70F}', i18n::t("tools.notes.own_time")));
     }
@@ -43,9 +43,6 @@ pub fn rows(due: Option<i64>, now: i64, own: bool) -> Vec<Row> {
     all
 }
 
-fn clock(at: i64) -> String {
-    format!("{:02}:{:02}", at.rem_euclid(DAY) / 3600, at.rem_euclid(3600) / 60)
-}
 
 pub fn choice(id: usize, now: i64) -> Option<Choice> {
     match id {

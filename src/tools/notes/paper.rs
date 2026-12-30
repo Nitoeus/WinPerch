@@ -1,8 +1,10 @@
 //! A text file in a window of its own. It is no note: nothing is saved until the user says so.
 
-use super::pen::{Pen, down};
+use super::ends::Mixed;
+use super::pen::Pen;
 use super::text::{self, NEW, Stamp, Way};
 use crate::gfx::{Align, Gfx, Rect};
+use crate::keys::{self, down};
 use crate::measure::{R_LARGE, R_MEDIUM, SMALL};
 use crate::own::Own;
 use crate::page::{Look, Page};
@@ -57,6 +59,8 @@ pub struct Paper {
     pen: Pen,
     path: Option<PathBuf>,
     way: Way,
+    /// Its lines do not all end the same way.
+    mixed: Option<Mixed>,
     /// The file as we last read or wrote it.
     stamp: Option<Stamp>,
     edited: bool,
@@ -77,7 +81,7 @@ impl Paper {
 
     fn with(frame: Frame, path: &Path) -> Self {
         let pen = Pen::new(frame.hwnd, Page::plain(""));
-        let mut p = Self { frame, pen, path: None, way: NEW, stamp: None, edited: false, trouble: None, said: None, asks: None, hover: None, down: None };
+        let mut p = Self { frame, pen, path: None, way: NEW, mixed: None, stamp: None, edited: false, trouble: None, said: None, asks: None, hover: None, down: None };
         p.read(path);
         p
     }
@@ -86,9 +90,9 @@ impl Paper {
         // Asked first: if it is written to meanwhile, that is noticed.
         let stamp = text::stamp(path);
         match text::read(path) {
-            Ok((all, way)) => {
+            Ok((all, way, mixed)) => {
                 self.pen = Pen::new(self.frame.hwnd, Page::plain(&all));
-                (self.path, self.way, self.stamp, self.edited, self.trouble) = (Some(path.into()), way, stamp, false, None);
+                (self.path, self.way, self.mixed, self.stamp, self.edited, self.trouble) = (Some(path.into()), way, mixed, stamp, false, None);
             }
             // Something already open stays.
             Err(t) if self.path.is_some() => self.say(t.text()),
@@ -125,15 +129,15 @@ impl Paper {
             return false;
         }
         let Some(path) = known.or_else(|| text::ask_save(self.frame.hwnd, self.path.as_deref())) else { return false };
-        match text::write(&path, self.pen.page.text(), self.way) {
-            Ok(way) => {
+        match text::write(&path, self.pen.page.text(), self.way, self.mixed.as_ref()) {
+            Ok((way, mixed)) => {
                 self.stamp = text::stamp(&path);
-                (self.path, self.way, self.edited) = (Some(path), way, false);
+                (self.path, self.way, self.mixed, self.edited) = (Some(path), way, mixed, false);
                 self.say(i18n::t("tools.paint.saved"));
             }
             Err(e) => {
                 log::line(&format!("could not save a text file: {e}"));
-                self.say(i18n::t("editor.couldnt_save"));
+                self.say(i18n::t("tools.file.couldnt_save"));
                 return false;
             }
         }
@@ -150,6 +154,7 @@ impl Paper {
     fn leave_for(&mut self, then: Then) {
         if self.edited {
             (self.asks, self.frame.dirty) = (Some(then), true);
+            self.frame.come();
         } else {
             self.go(then);
         }
@@ -193,10 +198,13 @@ impl Paper {
             self.settle();
         }
         self.frame.dirty = true;
+        if std::mem::take(&mut self.pen.too_long) {
+            self.say(i18n::t("tools.notes.paste_too_long"));
+        }
     }
 
     fn key(&mut self, key: VIRTUAL_KEY) {
-        let (ctrl, shift) = (down(VK_CONTROL), down(VK_SHIFT));
+        let (ctrl, shift) = (keys::ctrl(), down(VK_SHIFT));
         if self.asks.is_some() {
             match key {
                 VK_ESCAPE => self.press(Part::Answer(2)),
@@ -373,6 +381,7 @@ impl Program for Paper {
             }
             _ => {}
         }
+        window::asking(self.asks.is_some());
     }
 }
 

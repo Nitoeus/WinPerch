@@ -5,6 +5,7 @@
 
 use crate::checks::{self, OPEN};
 use crate::gfx::{Font, Gfx, Layout, Rect};
+use crate::letters;
 use std::ops::Range;
 
 const BODY: Font = Font::new(140, 400);
@@ -104,7 +105,11 @@ impl Blocks {
         let ((a, from), (b, _)) = (self.of(old.start), self.of(old.end));
         let len = self.all[a..=b].iter().map(|p| p.len).sum::<usize>() - old.len() + new;
         let now = &text[from..from + len];
-        let pieces = if len > 2 * PIECE { self.cut(now) } else { vec![self.piece(now)] };
+        let mut pieces = if len > 2 * PIECE { self.cut(now) } else { vec![self.piece(now)] };
+        // Only the last piece of all may be empty: it is the line after the last line end.
+        if b + 1 < self.all.len() && pieces.len() > 1 && pieces.last().is_some_and(|p| p.len == 0) {
+            pieces.pop();
+        }
         self.all.splice(a..=b, pieces);
     }
 
@@ -190,7 +195,7 @@ impl Blocks {
         let below = s.layout.caret(unit).y > y - s.y;
         let to = byte(s.text, unit);
         // The end of a line that goes on below is also the start of the next one: this one was meant.
-        from + if below && to > 0 { s.text[..to].char_indices().next_back().map_or(0, |(i, _)| i) } else { to }
+        from + if below && to > 0 { letters::before(s.text, to) } else { to }
     }
 
     /// The piece at a height, and where it begins in the text.
@@ -305,7 +310,7 @@ mod tests {
         let right = |b: &Blocks, text: &str| {
             let mut from = 0;
             for (i, p) in b.all.iter().enumerate() {
-                assert!(i + 1 == b.all.len() || text[..from + p.len].ends_with('\n'), "{i}");
+                assert!(i + 1 == b.all.len() || (p.len > 0 && text[..from + p.len].ends_with('\n')), "{i}");
                 from += p.len;
             }
             assert_eq!(from, text.len());
@@ -318,6 +323,12 @@ mod tests {
             b.changed(&text, old, new.len());
             right(&b, &text);
         }
+        // A line longer than two pieces, with others after it.
+        let mut wide = format!("{}\nend\n", "x".repeat(9_000));
+        let mut c = Blocks::new(&wide, true);
+        wide.insert(50, 'y');
+        c.changed(&wide, 50..50, 1);
+        right(&c, &wide);
         let all = 0..text.len();
         text.clear();
         b.changed(&text, all, 0);

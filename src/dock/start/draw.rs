@@ -1,21 +1,19 @@
 //! Drawing of the start menu. Does not change state.
 
+use super::drag::Aim;
+use super::layout::user;
+use super::stack::SIDE;
 use super::*;
-use crate::gfx::Align;
-use crate::sys;
-use crate::measure::{self, NAME, R_LARGE, R_MEDIUM, R_SMALL, SMALL, TINY};
-use crate::{glide, plate};
+use crate::gfx::{Align, Font};
+use crate::measure::{self, BODY, CAPTION, NAME, R_LARGE, R_MEDIUM, R_SMALL, SMALL, TINY};
 use crate::theme::Theme;
+use crate::{glide, plate, sys, tile};
 
 impl Menu {
     pub fn draw(&self, g: &mut Gfx, t: &Theme, p: Rect, hover: Option<Part>) {
-        self.field(g, t, Rect::new(p.x + PAD, p.y + PAD, self.look.inner(), FIELD));
-        for (r, part) in self.fixed(p) {
-            self.fixed_part(g, t, r, part, hover == Some(part));
-        }
-        if let Some(i) = self.armed {
-            let r = Rect::new(p.x + PAD + 4.0, p.y + p.h - FOOT + 6.0, self.look.inner() - 152.0, 36.0);
-            g.text(&format!("{}: {}", i18n::t(POWER[i].1), i18n::t("dock.start.draw.click_again_to_confirm")), r, Font::new(120, 400), t.late);
+        self.search(g, t, p, hover == Some(Part::Options));
+        for (r, part) in self.foot(p) {
+            self.foot_part(g, t, r, part, hover == Some(part));
         }
         // A page comes in from the side it is on; results of a search are simply there.
         let page = self.page();
@@ -23,7 +21,13 @@ impl Menu {
         glide::scope(("page", page));
         let whole = g.alpha;
         g.alpha = whole * glide::shown(k);
-        g.shifted(side * 26.0 * (1.0 - k), 0.0, |g| self.contents(g, t, p, hover));
+        g.shifted(side * 26.0 * (1.0 - k), 0.0, |g| {
+            self.title(g, t, p);
+            for (r, part) in self.head(p) {
+                self.head_part(g, t, r, part, hover == Some(part));
+            }
+            self.contents(g, t, p, hover);
+        });
         g.alpha = whole;
         if let Some(d) = &self.drag {
             let side = self.look.side() + 4.0;
@@ -43,7 +47,103 @@ impl Menu {
         (!self.searching()).then_some(place)
     }
 
-    /// The part that scrolls.
+    fn search(&self, g: &mut Gfx, t: &Theme, p: Rect, over: bool) {
+        let accent = t.accent();
+        let (all, typed, options) = self.search_box(p);
+        plate::card(g, t, all, all.h / 2.0);
+        g.icon('\u{E721}', Rect::new(all.x + 12.0, all.y, 20.0, all.h), 140, if self.text.is_empty() { t.dim } else { accent });
+        let line = field_line(typed);
+        let hint = if matches!(self.view, View::Pick(_)) { i18n::t("dock.start.draw.search_programs") } else { i18n::t("dock.start.draw.search_apps_settings_and") };
+        self.text.hint(g, hint, line, TYPED, t.dim);
+        self.text.draw(g, line, TYPED, t.ink, (!self.naming).then_some(accent));
+        let here = self.view == View::Options;
+        if here {
+            plate::opened(g, t, options, options.h / 2.0);
+        } else {
+            plate::hover(g, t, options, options.h / 2.0, over);
+        }
+        g.icon('\u{E771}', options, 140, if here { accent } else { t.dim });
+    }
+
+    /// Title of the page; a folder's name is a part of its own.
+    fn title(&self, g: &mut Gfx, t: &Theme, p: Rect) {
+        let (x, name, font) = match self.view {
+            _ if self.searching() => return,
+            View::Home => (6.0, i18n::t("dock.start.pinned"), measure::HEADING),
+            View::All => (44.0, i18n::t("dock.start.draw.all_programs"), TITLE),
+            View::Options => (44.0, i18n::t("dock.start.customise_the_menu"), TITLE),
+            View::Folder(_) | View::Pick(_) => return,
+        };
+        let line = self.head_line(p);
+        g.text(name, Rect { x: line.x + x, w: line.w - x, ..line }, font, t.ink);
+    }
+
+    fn head_part(&self, g: &mut Gfx, t: &Theme, r: Rect, part: Part, over: bool) {
+        let accent = t.accent();
+        match part {
+            Part::Back => {
+                if self.drag.as_ref().is_some_and(|d| d.aim == Aim::Out) {
+                    g.fill(r, R_SMALL, accent.a(0.35));
+                }
+                plate::hover(g, t, r, R_SMALL, over);
+                g.icon('\u{E72B}', r, 130, t.ink);
+            }
+            Part::NewFolder => {
+                plate::hover(g, t, r, R_SMALL, over);
+                g.icon('\u{E8F4}', r, 150, t.ink);
+            }
+            Part::Name => {
+                let (View::Folder(f) | View::Pick(f)) = self.view else { return };
+                let (name, line) = (self.pins.name(f), name_line(r));
+                if self.naming {
+                    if self.whole {
+                        let w = g.width(name, TITLE).min(line.w);
+                        g.fill(Rect::new(line.x - 2.0, r.y + 4.0, w + 4.0, r.h - 8.0), 4.0, accent.a(0.35));
+                    }
+                    self.name.draw(g, line, TITLE, t.ink, Some(accent));
+                    return g.stroke(r, R_SMALL, 1.5, accent);
+                }
+                g.text(name, line, TITLE, t.ink);
+                if over && matches!(self.view, View::Folder(_)) {
+                    let w = g.width(name, TITLE);
+                    g.icon('\u{E70F}', Rect::new(line.x + w + 8.0, r.y, 16.0, r.h), 110, t.dim);
+                }
+            }
+            _ => {
+                plate::button(g, t, r, "", over);
+                let (icon, name) = self.face(part);
+                // The arrow stands on the side it leads to.
+                let (sign, x) = if icon == tile::MORE { (r.x + r.w - 26.0, r.x + 14.0) } else { (r.x + 11.0, r.x + 34.0) };
+                g.icon(icon, Rect::new(sign, r.y, 16.0, r.h), if icon == tile::MORE { 100 } else { 120 }, if icon == tile::MORE { t.dim } else { accent });
+                g.text(name, Rect::new(x, r.y, r.x + r.w - x, r.h), NAME, t.ink);
+            }
+        }
+    }
+
+    fn foot_part(&self, g: &mut Gfx, t: &Theme, r: Rect, part: Part, over: bool) {
+        match part {
+            Part::User => {
+                plate::hover(g, t, r, r.h / 2.0, over);
+                let round = Rect::new(r.x + 3.0, r.y + 3.0, r.h - 6.0, r.h - 6.0);
+                g.fill(round, round.h / 2.0, t.veil.a(0.10));
+                g.icon('\u{E77B}', round, 140, t.ink);
+                let x = round.w + 13.0;
+                g.text(user(), Rect::new(r.x + x, r.y, r.w - x - 6.0, r.h), NAME, t.ink);
+            }
+            Part::Place(i) => {
+                plate::hover(g, t, r.inset(1.0), R_SMALL, over);
+                g.icon(PLACES[i].0, r, 150, t.ink);
+            }
+            Part::Power => {
+                g.fill(r, R_MEDIUM, t.veil.a(if t.light { 0.06 } else { 0.08 }));
+                plate::hover(g, t, r, R_MEDIUM, over);
+                g.icon('\u{E7E8}', r, 150, t.ink);
+            }
+            _ => {}
+        }
+    }
+
+    /// The part that scrolls, and the letters beside it.
     fn contents(&self, g: &mut Gfx, t: &Theme, p: Rect, hover: Option<Part>) {
         let (body, (blocks, high)) = (self.body(p), self.blocks());
         // Dragging scrolls by itself, and what is under the hand must not lag behind.
@@ -58,8 +158,9 @@ impl Menu {
             match &b.what {
                 What::Card => plate::card(g, t, r, R_LARGE),
                 What::Split => g.fill(r, 0.0, t.veil.a(0.07)),
-                What::Tray => g.fill(Rect::new(r.x, r.y + 6.0, r.w, r.h - 12.0), R_MEDIUM, t.veil.a(0.06)),
-                What::Heading(text) => g.text(text, r, measure::HEADING, t.ink),
+                What::Tray => g.fill(Rect::new(r.x, r.y + 4.0, r.w, r.h - 8.0), R_MEDIUM, t.veil.a(0.06)),
+                What::Heading(text) => g.text(text, r, measure::HEADING, t.accent()),
+                What::Caption(text) => g.text(text, r, CAPTION, t.dim),
                 What::Note(text) => g.text(text, r, NAME.align(Align::Center), t.dim),
                 What::Label(text) => g.text(text, r, NAME, t.ink),
                 What::Sample(part) => self.part(g, t, r, *part, false),
@@ -67,71 +168,21 @@ impl Menu {
             }
         }
         g.pop_clip();
+        for (r, part) in self.letters(p) {
+            if let Part::Letter(i) = part {
+                g.text(&self.letters[i].to_string(), r, Font::new(90, 600).align(Align::Center), if hover == Some(part) { t.accent() } else { t.dim });
+            }
+        }
         if high > body.h && self.view != View::All {
             let k = body.h / high;
             g.fill(Rect::new(p.x + p.w - 8.0, body.y + top * k, 3.0, body.h * k), 1.5, t.veil.a(0.25));
         }
     }
 
-    fn field(&self, g: &mut Gfx, t: &Theme, field: Rect) {
-        let accent = t.accent();
-        plate::card(g, t, field, 20.0);
-        g.icon('\u{E721}', Rect::new(field.x + 12.0, field.y, 20.0, field.h), 140, if self.text.is_empty() { t.dim } else { accent });
-        let line = field_line(field);
-        if self.text.is_empty() {
-            let hint = if matches!(self.view, View::Pick(_)) { i18n::t("dock.start.draw.search_programs") } else { i18n::t("dock.start.draw.search_apps_settings_and") };
-            g.text(hint, Rect::new(line.x + 5.0, line.y, line.w - 5.0, line.h), TYPED, t.dim);
-        }
-        self.text.draw(g, line, TYPED, t.ink, (!self.naming).then_some(accent));
-    }
-
-    fn fixed_part(&self, g: &mut Gfx, t: &Theme, r: Rect, part: Part, over: bool) {
-        match part {
-            Part::Tab(i) => {
-                let here = self.view != View::Options && (self.view == View::All) == (i == 1);
-                if here {
-                    plate::chosen_of(g, t, "tabs", r, R_MEDIUM);
-                } else {
-                    plate::hover(g, t, r, R_MEDIUM, over);
-                }
-                g.text([i18n::t("dock.start.draw.home"), i18n::t("dock.start.draw.all_programs")][i], r, SMALL.align(Align::Center), if here { t.ink } else { t.dim });
-            }
-            Part::Options => {
-                let here = self.view == View::Options;
-                if here {
-                    plate::chosen(g, t, r.inset(2.0), R_SMALL);
-                } else {
-                    plate::hover(g, t, r.inset(2.0), R_SMALL, over);
-                }
-                g.icon('\u{E771}', r, 140, if here { t.accent() } else { t.dim });
-            }
-            Part::Letter(i) => g.text(&self.letters[i].to_string(), r, Font::new(90, 600).align(Align::Center), if over { t.accent() } else { t.dim }),
-            Part::User => {
-                plate::hover(g, t, r.inset(2.0), R_SMALL, over);
-                g.icon('\u{E77B}', Rect::new(r.x + 8.0, r.y, 22.0, r.h), 150, t.ink);
-                g.text(&std::env::var("USERNAME").unwrap_or_default(), Rect::new(r.x + 38.0, r.y, r.w - 44.0, r.h), NAME, t.ink);
-            }
-            Part::Place(i) => {
-                plate::hover(g, t, r.inset(2.0), R_SMALL, over);
-                g.icon(PLACES[i].0, r, 150, t.ink);
-            }
-            Part::Power(i) => {
-                let armed = self.armed == Some(i);
-                if armed {
-                    g.fill(r.inset(2.0), R_SMALL, t.late.a(0.25));
-                } else {
-                    plate::hover(g, t, r.inset(2.0), R_SMALL, over);
-                }
-                g.icon(POWER[i].0, r, 150, if armed { t.late } else { t.ink });
-            }
-            _ => {}
-        }
-    }
-
     fn part(&self, g: &mut Gfx, t: &Theme, r: Rect, part: Part, over: bool) {
         let accent = t.accent();
         let picked = self.picked == Some(part) || (self.picked.is_none() && self.searching() && part == Part::Hit(0));
-        if !matches!(part, Part::NewFolder | Part::AddApps | Part::Reset | Part::Choice(..)) {
+        if !matches!(part, Part::Choice(..)) {
             let plate = r.inset(2.0);
             if picked {
                 plate::chosen(g, t, plate, R_MEDIUM);
@@ -144,7 +195,7 @@ impl Menu {
         match part {
             Part::Choice(row, to) => {
                 let here = self.look.picks[row] == to;
-                let pill = Rect::new(r.x, r.y + 9.0, r.w, r.h - 18.0);
+                let pill = Rect::new(r.x, r.y + 7.0, r.w, r.h - 14.0);
                 plate::choice(g, t, pill, look::ROWS[row].choices().nth(to).unwrap_or(""), here, over);
                 // The keyboard is on it.
                 if picked {
@@ -155,94 +206,64 @@ impl Menu {
                 g.text(look::switch_name(i), Rect::new(r.x + SIDE, r.y, r.w - 70.0, r.h), NAME, t.ink);
                 plate::switch(g, t, Rect::new(r.x + r.w - SIDE - 36.0, r.y + r.h / 2.0 - 10.0, 36.0, 20.0), self.look.on[i], over);
             }
-            Part::NewFolder | Part::AddApps | Part::Reset => {
-                plate::button(g, t, r, "", over);
-                let (icon, text) = match (part, self.view) {
-                    (Part::Reset, _) => ('\u{E7A7}', i18n::t("dock.start.draw.reset")),
-                    (Part::NewFolder, _) => ('\u{E8F4}', i18n::t("dock.start.draw.new_folder")),
-                    (_, View::Pick(_)) => ('\u{E73E}', i18n::t("dock.start.draw.done")),
-                    _ => ('\u{E710}', i18n::t("dock.start.draw.add_programs")),
-                };
-                let w = g.width(text, SMALL) + 22.0;
-                let x = r.x + (r.w - w) / 2.0;
-                g.icon(icon, Rect::new(x, r.y, 16.0, r.h), 120, accent);
-                g.text(text, Rect::new(x + 22.0, r.y, w, r.h), SMALL, t.ink);
-            }
-            Part::Back => {
-                if self.drag.as_ref().is_some_and(|d| d.aim == Aim::Out) {
-                    g.fill(r.inset(2.0), 10.0, accent.a(0.35));
-                }
-                g.icon('\u{E72B}', r, 130, t.ink);
-            }
-            Part::Name => {
-                let (View::Folder(f) | View::Pick(f)) = self.view else { return };
-                let (name, line) = (self.pins.name(f), name_line(r));
-                if self.naming {
-                    if self.whole {
-                        let w = g.width(name, TITLE).min(line.w);
-                        g.fill(Rect::new(line.x - 2.0, r.y + 6.0, w + 4.0, r.h - 12.0), 4.0, accent.a(0.35));
-                    }
-                    self.name.draw(g, line, TITLE, t.ink, Some(accent));
-                    return g.stroke(r.inset(1.0), 10.0, 1.5, accent);
-                }
-                g.text(name, line, TITLE, t.ink);
-                if over && matches!(self.view, View::Folder(_)) {
-                    let w = g.width(name, TITLE);
-                    g.icon('\u{E70F}', Rect::new(line.x + w + 8.0, r.y, 16.0, r.h), 110, t.dim);
-                }
-            }
-            Part::Pin(i) | Part::Inside(i) => {
-                let fade = g.alpha;
-                if let Some(d) = &self.drag {
-                    let edge = |g: &mut Gfx, x: f32| g.fill(Rect::new(x - 1.0, r.y + 10.0, 2.0, r.h - 20.0), 1.0, accent);
-                    match d.aim {
-                        _ if d.part == part => g.alpha = fade * 0.3,
-                        Aim::Into(to) if to == i => g.fill(r.inset(2.0), 10.0, accent.a(0.25)),
-                        Aim::Before(to) if to == i => edge(g, r.x),
-                        // End of the row and of the list.
-                        Aim::Before(to) if to == i + 1 => edge(g, r.x + r.w),
-                        _ => {}
-                    }
-                }
-                let side = self.look.side();
-                let at = Rect::new(r.x + (r.w - side) / 2.0, r.y + if self.look.names() { 12.0 } else { 14.0 }, side, side);
-                self.icon(g, t, plate::grown(at, near), part);
-                let name = match self.pins.0.get(i) {
-                    Some(Pin::Folder { name, .. }) if matches!(part, Part::Pin(_)) => name.as_str(),
-                    _ => self.hit(part).map_or("", |h| &h.name),
-                };
-                if self.look.names() {
-                    let room = r.w - 2.0;
-                    // A name a little too long is written smaller before it is cut.
-                    let font = if g.width(name, SMALL) > room { TINY } else { SMALL };
-                    g.text(name, Rect::new(r.x + 1.0, r.y + 20.0 + side, room, 18.0), font.align(Align::Center), t.ink);
-                }
-                g.alpha = fade;
-            }
-            _ => {
-                let Some(h) = self.hit(part) else { return };
-                let side = self.look.small_side();
-                let at = Rect::new(r.x + 10.0, r.y + (r.h - side) / 2.0, side, side);
-                self.icon(g, t, plate::grown(at, near), part);
-                let (x, middle) = (r.x + side + 20.0, r.y + r.h / 2.0);
-                let detail = match part {
-                    Part::Fresh(i) => crate::notes::ago(self.all.fresh[i].1, sys::now()),
-                    Part::Hit(_) | Part::File(_) => h.detail.clone(),
-                    _ => String::new(),
-                };
-                let marked = matches!((part, self.view), (Part::Pick(_), View::Pick(f)) if self.pins.apps(f).contains(&h.target));
-                let w = r.w - side - 28.0 - if marked { 22.0 } else { 0.0 };
-                if detail.is_empty() {
-                    g.text(&h.name, Rect::new(x, r.y, w, r.h), SMALL, t.ink);
-                } else {
-                    g.text(&h.name, Rect::new(x, middle - 17.0, w, 18.0), if part_is_hit(part) { NAME } else { SMALL }, t.ink);
-                    g.text(&detail, Rect::new(x, middle, w, 16.0), TINY, t.dim);
-                }
-                if marked {
-                    g.icon('\u{E73E}', Rect::new(r.x + r.w - 28.0, r.y, 20.0, r.h), 130, accent);
-                }
+            Part::Pin(i) | Part::Inside(i) => self.pin(g, t, r, (part, i), near),
+            _ => self.row(g, t, r, part, near),
+        }
+    }
+
+    /// A program or folder in the grid.
+    fn pin(&self, g: &mut Gfx, t: &Theme, r: Rect, (part, i): (Part, usize), near: bool) {
+        let (fade, accent) = (g.alpha, t.accent());
+        if let Some(d) = &self.drag {
+            let edge = |g: &mut Gfx, x: f32| g.fill(Rect::new(x - 1.0, r.y + 10.0, 2.0, r.h - 20.0), 1.0, accent);
+            match d.aim {
+                _ if d.part == part => g.alpha = fade * 0.3,
+                Aim::Into(to) if to == i => g.fill(r.inset(2.0), 10.0, accent.a(0.25)),
+                Aim::Before(to) if to == i => edge(g, r.x),
+                // End of the row and of the list.
+                Aim::Before(to) if to == i + 1 => edge(g, r.x + r.w),
+                _ => {}
             }
         }
+        let side = self.look.side();
+        let at = Rect::new(r.x + (r.w - side) / 2.0, r.y + if self.look.names() { 12.0 } else { 14.0 }, side, side);
+        self.icon(g, t, plate::grown(at, near), part);
+        let name = match self.pins.0.get(i) {
+            Some(Pin::Folder { name, .. }) if matches!(part, Part::Pin(_)) => name.as_str(),
+            _ => self.hit(part).map_or("", |h| &h.name),
+        };
+        if self.look.names() {
+            g.text(name, Rect::new(r.x + 3.0, r.y + 21.0 + side, r.w - 6.0, 18.0), SMALL.align(Align::Center), t.ink);
+        }
+        g.alpha = fade;
+    }
+
+    /// A program, file or result in a list.
+    fn row(&self, g: &mut Gfx, t: &Theme, r: Rect, part: Part, near: bool) {
+        let Some(h) = self.hit(part) else { return };
+        let side = self.look.small_side() - if matches!(part, Part::Fresh(_) | Part::File(_)) { 2.0 } else { 0.0 };
+        self.icon(g, t, plate::grown(Rect::new(r.x + 10.0, r.y + (r.h - side) / 2.0, side, side), near), part);
+        let x = r.x + side + 21.0;
+        let mut right = r.x + r.w - 10.0;
+        match part {
+            Part::Fresh(_) | Part::File(_) => {
+                let when = if let Part::Fresh(i) = part { crate::notes::ago(self.all.fresh[i].1, sys::now()) } else { h.detail.clone() };
+                let w = g.width(&when, SMALL) + 2.0;
+                g.text(&when, Rect::new(right - w, r.y, w, r.h), SMALL.align(Align::Right), t.dim);
+                right -= w + 8.0;
+            }
+            Part::Hit(_) if !h.detail.is_empty() => {
+                let middle = r.y + r.h / 2.0;
+                g.text(&h.name, Rect::new(x, middle - 18.0, right - x, 19.0), NAME, t.ink);
+                return g.text(&h.detail, Rect::new(x, middle, right - x, 16.0), TINY, t.dim);
+            }
+            Part::Pick(_) if matches!(self.view, View::Pick(f) if self.pins.apps(f).contains(&h.target)) => {
+                right -= 20.0;
+                g.icon('\u{E73E}', Rect::new(right, r.y, 20.0, r.h), 130, t.accent());
+            }
+            _ => {}
+        }
+        g.text(&h.name, Rect::new(x, r.y, right - x, r.h), BODY, t.ink);
     }
 
     /// The program's icon; for a folder, the first four in miniature.
@@ -268,8 +289,4 @@ impl Menu {
             None => g.icon(h.glyph(), r, r.w as u32 * 7, t.dim),
         }
     }
-}
-
-fn part_is_hit(p: Part) -> bool {
-    matches!(p, Part::Hit(_))
 }

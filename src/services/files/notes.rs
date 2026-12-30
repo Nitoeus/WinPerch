@@ -159,7 +159,7 @@ pub fn ago(at: i64, now: i64) -> String {
     match now.div_euclid(DAY) - at.div_euclid(DAY) {
         _ if passed < 60 => i18n::t("files.notes.now").into(),
         _ if passed < 3600 => i18n::tf("common.n_min", &[("n", &(passed / 60))]),
-        0 => format!("{:02}:{:02}", at.rem_euclid(DAY) / 3600, at.rem_euclid(3600) / 60),
+        0 => sys::time_text(at.rem_euclid(DAY) / 60),
         1 => i18n::t("files.notes.yesterday").into(),
         _ => sys::date_of(at),
     }
@@ -201,7 +201,7 @@ mod tests {
         unsafe { windows::Win32::System::WinRT::RoInitialize(windows::Win32::System::WinRT::RO_INIT_MULTITHREADED) }.unwrap();
         let app: &HSTRING = h!("{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\\WindowsPowerShell\\v1.0\\powershell.exe");
         let xml = XmlDocument::new().unwrap();
-        xml.LoadXml(h!("<toast><visual><binding template='ToastGeneric'><text>winperch-deneme</text></binding></visual><audio silent='true'/></toast>")).unwrap();
+        xml.LoadXml(h!("<toast><visual><binding template='ToastGeneric'><text>winperch-test</text></binding></visual><audio silent='true'/></toast>")).unwrap();
         let from = ToastNotificationManager::CreateToastNotifierWithId(app).unwrap();
         for _ in 0..3 {
             let toast = ToastNotification::CreateToastNotification(&xml).unwrap();

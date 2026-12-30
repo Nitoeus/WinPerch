@@ -1,6 +1,6 @@
 //! Look of the bar: sizes, layout and drawing. The buttons at the right end are drawn by modules.
 
-use super::modules::{self, battery, desktop, folder, Facts, Hit, Module, RED, quick, red_label};
+use super::modules::{self, desktop, folder, Facts, Hit, Module, RED, red_label};
 use super::motion::{Motion, rest};
 use super::start::{self, Menu, Part};
 use crate::apps::App;
@@ -19,6 +19,7 @@ pub const CANVAS_H: f32 = USUAL_H + start::MOST - start::HEIGHT;
 pub const USUAL_H: f32 = BAR_H + 2.0 * GAP + start::HEIGHT + 34.0;
 pub const BAR_H: f32 = 48.0;
 pub const RADIUS: f32 = R_LARGE;
+/// Corner of the start menu and of the panels.
 pub const MENU_RADIUS: f32 = 20.0;
 pub const GAP: f32 = 8.0;
 #[cfg(test)]
@@ -147,10 +148,19 @@ pub struct Layout {
 }
 
 impl Layout {
+    fn place(&self, item: Item) -> Rect {
+        self.items.iter().find(|(_, i)| *i == item).map_or(self.bar, |(r, _)| *r)
+    }
+
     /// The opened panel stands above this button.
     pub fn middle(&self, button: Item) -> f32 {
-        let r = self.items.iter().find(|(_, i)| *i == button).map_or(self.bar, |(r, _)| *r);
+        let r = self.place(button);
         r.x + r.w / 2.0
+    }
+
+    /// Where on this button `x` is, from its left edge.
+    pub fn on(&self, button: Item, x: f32) -> f32 {
+        x - self.place(button).x
     }
 }
 
@@ -262,12 +272,8 @@ impl Scene {
         self.modules.iter().position(|m| m.name() == name)
     }
 
-    /// The item that opens this module's panel: for a folder, its icon on the dock; for quick settings without a
-    /// button of their own, the battery.
+    /// The item that opens this module's panel: for a folder, its icon on the dock.
     pub fn button(&self, i: usize) -> Item {
-        if self.modules[i].name() == quick::NAME_OF && self.modules[i].width(&self.facts).is_none() {
-            return Item::Module(self.module(battery::NAME_OF).unwrap_or(i));
-        }
         let icon = self.facts.folder.as_ref().filter(|_| self.modules[i].name() == folder::NAME).and_then(|f| self.apps.iter().position(|a| a.target == f.target));
         icon.map_or(Item::Module(i), Item::App)
     }
@@ -320,9 +326,8 @@ pub fn draw(g: &mut Gfx, s: &Scene, l: &Layout, m: &Motion) {
     let bar = bar_now(s, l, m);
     let radius = s.style.radius();
     // The panel is drawn before the bar so it comes out from behind it.
-    let open = l.panel.map(|p| (p, RADIUS)).or(l.menu.map(|p| (p, MENU_RADIUS)));
-    if let Some((p, r)) = open {
-        let (body, r, fade) = if m.pop.on { (m.pop.body(), m.pop.radius.value, m.pop.fade.value.clamp(0.0, 1.0)) } else { (p, r, 1.0) };
+    if let Some(p) = l.panel.or(l.menu) {
+        let (body, r, fade) = if m.pop.on { (m.pop.body(), m.pop.radius.value, m.pop.fade.value.clamp(0.0, 1.0)) } else { (p, MENU_RADIUS, 1.0) };
         g.shadow(&Cast { body, radius: r, shoulder: 0.0, strength: ((body.h - 20.0) / 60.0).clamp(0.0, 1.0) });
         g.body(body, r, 0.0, theme::glass(t));
         g.push_clip(body, r);
@@ -466,7 +471,7 @@ fn label(g: &mut Gfx, s: &Scene, l: &Layout, top: f32) -> Option<(Rect, String)>
     let text = match item {
         Item::Start => i18n::t("dock.bar.start").to_string(),
         Item::Search => i18n::t("dock.bar.search").to_string(),
-        Item::Module(i) => s.modules[i].label(&s.facts),
+        Item::Module(i) => s.modules[i].label(&s.facts, l.on(item, s.cursor)),
         Item::Menu(p) => s.menu.as_ref()?.tip(p)?,
         Item::Panel(h) => s.tip(h)?,
         Item::App(i) => {
@@ -495,7 +500,7 @@ pub const LABEL_MAX: f32 = 260.0;
 
 #[cfg(test)]
 mod tests {
-    use super::super::modules::tests::{facts, sample};
+    use super::super::modules::{quick, tests::{facts, sample}};
     use super::super::wave;
     use super::*;
     use crate::net::Net;
@@ -582,7 +587,7 @@ mod tests {
             .enumerate()
             .map(|(i, (f, n))| {
                 let target = format!("C:\\Windows\\{f}");
-                App { name: "Not Defteri".into(), icon: crate::search::shell_icon(&target), target, pinned: true, windows: (0..*n).map(|w| w + i as isize * 10).collect(), ids: vec![i.to_string()], ..App::default() }
+                App { name: "Not Defteri".into(), icon: crate::search::sample_icon(&target), target, pinned: true, windows: (0..*n).map(|w| w + i as isize * 10).collect(), ids: vec![i.to_string()], ..App::default() }
             })
             .collect();
         Scene { apps, front: 10, ..Scene::new(modules, Facts { battery: None, counts: Default::default(), ..facts(dark) }) }
@@ -628,9 +633,6 @@ mod tests {
                 m.scroll(if name == "start-bottom" { 999.0 } else { 0.0 });
                 if name == "start-sum" {
                     m.hits.insert(0, crate::search::Hit { name: "1.000".into(), detail: "125 × 8 · seçince kopyalanır".into(), target: "1000".into(), kind: crate::search::Kind::Answer, icon: None });
-                }
-                if name == "start-search" {
-                    m.armed = Some(3);
                 }
                 (s.menu, s.hover) = (Some(m), Some(Item::Menu(hover)));
                 shoot(name, &s);
@@ -699,12 +701,13 @@ mod tests {
         }
         for dark in [true, false] {
             for (name, module, hover, modules) in [
-                ("sound", "sound", (3, 0), sample(0, 6, 3, 0, 0)),
-                ("sound-list", "sound", (2, 2), sample(0, 6, 12, 0, 0)),
-                ("sound-empty", "sound", (0, 0), sample(0, 0, 1, 0, 0)),
-                ("network", "network", (1, 1), sample(0, 0, 0, 0, 7)),
-                ("network-cable", "network", (2, 0), sample(0, 0, 0, 0, 0)),
-                ("quick", "quick", (0, 1), sample(0, 0, 0, 0, 0)),
+                ("quick", "quick", (0, quick::SOUND), sample(0, 0, 0, 0, 7)),
+                ("quick-cable", "quick", (0, quick::NETWORK), sample(0, 0, 0, 0, 0)),
+                ("sound", "quick", (2, 0), sample(0, 6, 3, 0, 0)),
+                ("sound-list", "quick", (1, 2), sample(0, 6, 12, 0, 0)),
+                ("sound-empty", "quick", (4, 0), sample(0, 0, 1, 0, 0)),
+                ("network", "quick", (1, 1), sample(0, 0, 0, 0, 7)),
+                ("network-cable", "quick", (2, 0), sample(0, 0, 0, 0, 0)),
                 ("bell", "bell", (0, 1), sample(0, 0, 0, 8, 0)),
                 ("bell-empty", "bell", (2, 0), sample(0, 0, 0, 0, 0)),
                 ("clock", "clock", (0, 2), sample(0, 0, 0, 0, 0)),
@@ -716,13 +719,17 @@ mod tests {
                 let mut s = scene(dark, modules);
                 (s.sheet, s.hover) = (s.module(module), Some(Item::Panel(hover)));
                 s.facts.counts = [(badges::BELL.to_string(), 4)].into();
-                if name == "sound-list" {
-                    let i = s.module(module).unwrap();
-                    s.modules[i].press((6, 0), false, &facts(dark));
-                    s.modules[i].scroll(-99, None, &facts(dark));
-                }
-                if name == "network" {
+                if matches!(name, "quick" | "network") {
                     s.facts.net = Net::Wifi;
+                }
+                let page = if name.starts_with("sound") { quick::SOUND } else { quick::NETWORK };
+                let m = &mut s.modules[s.sheet.unwrap()];
+                if name.starts_with("sound") || name.starts_with("network") {
+                    m.press((quick::home::MORE, page), false, &facts(dark));
+                }
+                if name == "sound-list" {
+                    m.press((0, 0), false, &facts(dark));
+                    m.scroll(-99, None, &facts(dark));
                 }
                 shoot(&format!("panel-{name}"), &s);
             }
@@ -747,7 +754,7 @@ mod tests {
         let late = s.apps.pop().unwrap();
         let mut m = Motion::new();
         m.width.snap(layout(&s, W).bar.w);
-        for (part, name) in [(0, "sound"), (1, "clock"), (2, ""), (3, "")] {
+        for (part, name) in [(0, "quick"), (1, "clock"), (2, ""), (3, "")] {
             if part == 3 {
                 s.apps.push(late.clone());
             }
@@ -760,7 +767,7 @@ mod tests {
             }
             m.width.target = l.bar.w;
             m.follow(&s, &l);
-            m.pop.aim(l.panel.map(|p| (p, RADIUS)), l.bar, s.style.radius());
+            m.pop.aim(l.panel.map(|p| (p, MENU_RADIUS)), l.bar, s.style.radius());
             for frame in 1..=60 {
                 m.step(1.0 / 60.0);
                 if [2, 5, 9, 14, 60].contains(&frame) {

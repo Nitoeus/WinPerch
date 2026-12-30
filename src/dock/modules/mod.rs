@@ -4,16 +4,12 @@
 //! To add one: a file implementing `Module` and a line in `all`. To remove one: delete that line.
 
 mod background;
-pub mod battery;
 mod bell;
 mod clock;
 pub mod desktop;
 mod desktops;
 pub mod folder;
-mod mic;
-mod network;
 pub mod quick;
-mod sound;
 mod tools;
 mod update;
 
@@ -36,9 +32,6 @@ pub fn all(w: &Wires, side: bool) -> Vec<Box<dyn Module>> {
         Box::new(desktops::Desktops::new(w)),
         Box::new(tools::Tools::default()),
         Box::new(quick::Quick::new(w)),
-        Box::new(network::Network::new(w)),
-        Box::new(sound::Sound::new(w)),
-        Box::new(battery::Battery),
         Box::new(update::Update::default()),
         Box::new(clock::Clock::default()),
         Box::new(bell::Bell::new(w)),
@@ -104,15 +97,16 @@ pub trait Module {
 
     fn button(&self, g: &mut Gfx, t: &Theme, r: Rect, f: &Facts, open: bool);
 
-    fn label(&self, f: &Facts) -> String;
+    /// Name of what is under the cursor. `x`: its place on the button, for one that shows several things.
+    fn label(&self, f: &Facts, x: f32) -> String;
 
     /// The button was pressed: owner of the panel to open, or None.
     fn click(&self) -> Option<&'static str> {
         Some(self.name())
     }
 
-    /// False if right click has nothing of its own to do.
-    fn right_click(&self) -> bool {
+    /// False if right click has nothing of its own to do at `x`.
+    fn right_click(&self, _: &Facts, _x: f32) -> bool {
         false
     }
 
@@ -169,8 +163,6 @@ const PAD: f32 = 14.0;
 const INNER: f32 = W - 2.0 * PAD;
 /// Title of the panel.
 const HEAD: f32 = 34.0;
-/// Name of a group.
-const CAPTION_H: f32 = 22.0;
 /// Buttons at the bottom, with the space above them.
 const FOOT: f32 = FOOT_H + 10.0;
 const FOOT_H: f32 = 30.0;
@@ -196,10 +188,6 @@ fn head(g: &mut Gfx, t: &Theme, p: Rect, name: &str) {
 /// Lights up under the mouse.
 fn lit(g: &mut Gfx, t: &Theme, r: Rect, radius: f32, over: bool) {
     plate::hover(g, t, r, radius, over);
-}
-
-fn slider(g: &mut Gfx, t: &Theme, r: Rect, v: f32) {
-    plate::slider(g, t, r, v, t.accent());
 }
 
 /// Scrolling list: how many rows, how many visible, which is first visible.
@@ -263,7 +251,7 @@ pub mod tests {
         let outs = ["Hoparlör (Realtek(R) Audio)", "Kulaklık (Arctis Nova 7 Wireless)", "LG ULTRAGEAR (NVIDIA High Definition Audio)"];
         let names = ["Brave", "Discord", "Euro Truck Simulator 2", "Spotify"];
         let says = [("Discord", "Ayşe", "Akşam oyuna geliyor musun?"), ("Posta", "Fatura hazır", "Aralık faturanız ekte, son ödeme 28 Aralık."), ("Takvim", "Toplantı 15 dakika sonra", ""), ("Steam", "İndirme bitti", "Euro Truck Simulator 2 oynamaya hazır")];
-        let icon = |i: usize| crate::search::shell_icon(["C:\\Windows\\regedit.exe", "C:\\Windows\\notepad.exe", "C:\\Windows\\explorer.exe"][i % 3]);
+        let icon = |i: usize| crate::search::sample_icon(["C:\\Windows\\regedit.exe", "C:\\Windows\\notepad.exe", "C:\\Windows\\explorer.exe"][i % 3]);
         let ssids = ["Ev", "Ev 5 GHz", "Komşu", "Kafe Misafir", "TP-Link_4F2A", "iPhone", "Ofis"];
         let news = [
             News::Tray((0..icons).map(|i| tray::tests::icon(names[i % 4], icon(i))).collect()),
@@ -271,7 +259,8 @@ pub mod tests {
                 devices: (0..devices).map(|i| Device { id: i.to_string(), name: outs[i % 3].into(), on: i + 1 == devices }).collect(),
                 apps: (0..apps).map(|i| Channel { key: i.to_string(), name: names[i % 4].into(), icon: icon(i), level: 1.0 - i as f32 * 0.03, muted: i == 1 }).collect(),
             }),
-            News::Radios { wifi: (networks > 0).then_some(true), bluetooth: Some(false) },
+            News::Radios { wifi: (networks > 0).then_some(true), network: Some("Ev".into()), bluetooth: Some(false) },
+            News::Brightness(Some(0.5)),
             News::Wifi(wifi::State { name: Some("Ev".into()), denied: false, all: (0..networks).map(|i| wifi::tests::network(ssids[i % 7], 95u32.saturating_sub(i as u32 * 14), i == 0, i < 2)).collect() }),
             News::Notes(notes::State {
                 denied: false,
@@ -295,18 +284,21 @@ pub mod tests {
     fn every_panel_fits_and_its_buttons_stay_inside() {
         let f = facts(true);
         for (icons, apps, devices, notes, networks) in [(0, 0, 0, 0, 0), (1, 1, 1, 1, 1), (99, 30, 12, 60, 40), (7, 3, 5, 5, 6)] {
-            for mut m in sample(icons, apps, devices, notes, networks) {
-                for (middle, down) in [(10.0, 0), (600.0, 99), (1270.0, 2)] {
-                    m.scroll(down, None, &f);
-                    let p = place(m.size(&f), middle, 460.0, 1280.0);
-                    assert!(p.h <= MOST && p.x >= 8.0 && p.x + p.w <= 1272.0, "{} {}", m.name(), p.h);
-                    let parts = m.parts(&f, p);
-                    for (i, (r, hit)) in parts.iter().enumerate() {
-                        assert!(r.x >= p.x && r.x + r.w <= p.x + p.w && r.y >= p.y && r.y + r.h <= p.y + p.h, "{} {hit:?}", m.name());
-                        let over = |q: &Rect| r.x + 0.5 < q.x + q.w && q.x + 0.5 < r.x + r.w && r.y + 0.5 < q.y + q.h && q.y + 0.5 < r.y + r.h;
-                        assert!(m.name() == bell::NAME_OF && hit.0 == bell::DROP || parts[i + 1..].iter().all(|q| !over(&q.0)), "{} {hit:?}", m.name());
-                    }
-                }
+            sample(icons, apps, devices, notes, networks).iter_mut().for_each(|m| fits(&mut **m, &f));
+        }
+    }
+
+    /// The open panel stays on the canvas and its parts neither leave it nor cover each other.
+    pub fn fits(m: &mut dyn Module, f: &Facts) {
+        for (middle, down) in [(10.0, 0), (600.0, 99), (1270.0, 2)] {
+            m.scroll(down, None, f);
+            let p = place(m.size(f), middle, 460.0, 1280.0);
+            assert!(p.h <= MOST && p.x >= 8.0 && p.x + p.w <= 1272.0, "{} {}", m.name(), p.h);
+            let parts = m.parts(f, p);
+            for (i, (r, hit)) in parts.iter().enumerate() {
+                assert!(r.x >= p.x && r.x + r.w <= p.x + p.w && r.y >= p.y && r.y + r.h <= p.y + p.h, "{} {hit:?}", m.name());
+                let over = |q: &Rect| r.x + 0.5 < q.x + q.w && q.x + 0.5 < r.x + r.w && r.y + 0.5 < q.y + q.h && q.y + 0.5 < r.y + r.h;
+                assert!(m.name() == bell::NAME_OF && hit.0 == bell::DROP || parts[i + 1..].iter().all(|q| !over(&q.0)), "{} {hit:?}", m.name());
             }
         }
     }

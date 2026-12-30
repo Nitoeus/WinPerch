@@ -96,9 +96,14 @@ impl Frame {
     /// Turns the window into an ordinary one, in the middle of the screen the cursor is on.
     pub fn new(hwnd: HWND, tool: Own, wanted: impl FnOnce((f32, f32)) -> (f32, f32), least: Option<(f32, f32)>) -> Result<Self> {
         let (work, scale) = screen(None);
-        let size = wanted(((work.right - work.left) as f32 / scale, (work.bottom - work.top) as f32 / scale));
+        let room = ((work.right - work.left) as f32 / scale, (work.bottom - work.top) as f32 / scale);
+        let mut size = wanted(room);
+        if least.is_some() {
+            size = (size.0.min(room.0), size.1.min(room.1));
+        }
         let (w, h) = ((size.0 * scale).ceil() as i32, (size.1 * scale).ceil() as i32);
-        let (x, y) = ((work.left + work.right - w) / 2, (work.top + work.bottom - h) / 2);
+        // One that is larger than the screen begins at its top left: the title bar must be in reach.
+        let (x, y) = (((work.left + work.right - w) / 2).max(work.left), ((work.top + work.bottom - h) / 2).max(work.top));
         unsafe {
             SetWindowLongW(hwnd, GWL_EXSTYLE, (WS_EX_APPWINDOW | WS_EX_NOREDIRECTIONBITMAP).0 as i32);
             SetWindowPos(hwnd, Some(HWND_NOTOPMOST), x, y, w, h, SWP_NOACTIVATE | SWP_FRAMECHANGED)?;
@@ -151,6 +156,13 @@ impl Frame {
             let _ = ShowWindow(self.hwnd, SW_SHOW);
         }
         focus::bring(self.hwnd);
+    }
+
+    /// To the front, if it is not there: a question must be seen even if the window was minimised.
+    pub fn come(&self) {
+        if unsafe { IsWindowVisible(self.hwnd).as_bool() && (GetForegroundWindow() != self.hwnd || IsIconic(self.hwnd).as_bool()) } {
+            focus::bring(self.hwnd);
+        }
     }
 
     /// Text in the title bar, the dock's previews and Alt+Tab.
@@ -239,9 +251,7 @@ impl Frame {
         match msg {
             WM_LBUTTONDOWN => {
                 // The shared window does not take focus on its own.
-                if unsafe { IsWindowVisible(self.hwnd).as_bool() && GetForegroundWindow() != self.hwnd } {
-                    focus::bring(self.hwnd);
-                }
+                self.come();
                 unsafe { SetCapture(self.hwnd) };
                 self.down = self.button_at(at);
                 if self.down.is_some() {
@@ -306,7 +316,7 @@ impl Frame {
                 true
             }
             WM_DPICHANGED => {
-                self.rescale((wp.0 & 0xffff) as f32 / 96.0);
+                self.rescale((wp.0 & 0xffff) as f32 / 96.0, unsafe { (lp.0 as *const RECT).as_ref() });
                 true
             }
             WM_TIMER if wp.0 == T_REBUILD => {
@@ -384,17 +394,30 @@ impl Frame {
         }
     }
 
-    fn rescale(&mut self, scale: f32) {
+    /// `wanted`: where Windows would put the window. Anywhere else it may fall back to the screen it comes from.
+    fn rescale(&mut self, scale: f32, wanted: Option<&RECT>) {
         if scale <= 0.0 || scale == self.scale {
             return;
         }
-        let mut r = RECT::default();
+        let mut now = RECT::default();
         unsafe {
-            let _ = GetWindowRect(self.hwnd, &mut r);
+            let _ = GetWindowRect(self.hwnd, &mut now);
         }
+        let r = *wanted.unwrap_or(&now);
         self.scale = scale;
-        let (w, h) = self.pixels();
-        self.put(RECT { right: r.left + w as i32, bottom: r.top + h as i32, ..r });
+        if self.full() {
+            // It goes on filling the screen, which has another size in dips now.
+            self.put(screen(Some(self.hwnd)).0);
+        } else {
+            let (w, h) = self.pixels();
+            self.put(RECT { right: r.left + w as i32, bottom: r.top + h as i32, ..r });
+        }
+        if let Some(h) = &mut self.held {
+            unsafe {
+                let _ = GetCursorPos(&mut h.from);
+                let _ = GetWindowRect(self.hwnd, &mut h.place);
+            }
+        }
         // The scale is built into the surface.
         if self.build().is_err() {
             self.rebuild_soon();

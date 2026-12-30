@@ -27,13 +27,8 @@ const DAILY: [Link; 5] = [
     ('\u{E751}', "dock.system.run", "shell:::{2559a1f3-21d7-11d4-bdaf-00c04f60b9f0}"),
 ];
 
-/// (icon, text key, what `power::now` does)
-const LEAVE: [(char, &str, usize); 4] = [
-    ('\u{F3B1}', "dock.system.sign_out", power::SIGN_OUT),
-    ('\u{E708}', "dock.start.power.sleep", power::SLEEP),
-    ('\u{E7E8}', "dock.start.power.shut_down", power::SHUT_DOWN),
-    ('\u{E777}', "dock.start.power.restart", power::RESTART),
-];
+/// What `power::now` does.
+const LEAVE: [usize; 4] = [power::SIGN_OUT, power::SLEEP, power::SHUT_DOWN, power::RESTART];
 
 pub(super) const TASKS_ICON: char = '\u{E9D9}';
 pub(super) const TASKS: &str = "taskmgr.exe";
@@ -59,11 +54,7 @@ impl Dock {
                 sys::run(file.into(), String::new(), picked == SHELL_ADMIN);
             }
             DESKTOP => desktop::show(),
-            n if n >= POWERS => {
-                if let Some((_, _, what)) = LEAVE.get(n - POWERS) {
-                    power::now(*what);
-                }
-            }
+            n if n >= POWERS => power::now(n - POWERS),
             n => {
                 if let Some((_, _, target)) = SYSTEM.iter().chain(&DAILY).nth(n - LINKS) {
                     open(target);
@@ -82,7 +73,7 @@ fn rows(shell: &str) -> Vec<Row> {
     all.push(Row::line());
     all.extend(DAILY.iter().enumerate().map(|(n, l)| link((SYSTEM.len() + n, l))));
     all.push(Row::line());
-    let leave = LEAVE.iter().enumerate().map(|(n, (icon, key, _))| Row::new(POWERS + n, *icon, i18n::t(key))).collect();
+    let leave = LEAVE.into_iter().map(|what| power::row(POWERS + what, what)).collect();
     all.push(Row::more('\u{E7E8}', i18n::t("dock.system.shut_down_or_sign_out"), leave));
     all.push(Row::new(DESKTOP, '\u{E7F4}', i18n::t("dock.system.desktop")));
     all
@@ -94,9 +85,8 @@ mod tests {
 
     #[test]
     fn every_row_has_its_text() {
-        let keys = SYSTEM.iter().chain(&DAILY).map(|l| l.1).chain(LEAVE.iter().map(|l| l.1));
-        for key in keys {
-            assert_ne!(i18n::t(key), key);
+        for (_, key, _) in SYSTEM.iter().chain(&DAILY) {
+            assert_ne!(i18n::t(key), *key);
         }
         assert!(LINKS + SYSTEM.len() + DAILY.len() <= POWERS);
     }

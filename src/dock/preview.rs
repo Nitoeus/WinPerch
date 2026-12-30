@@ -14,6 +14,8 @@ const W: f32 = 200.0;
 const H: f32 = 118.0;
 const TITLE: f32 = 28.0;
 const PAD: f32 = 8.0;
+/// Room left at the edges of the screen.
+const EDGE: f32 = 8.0;
 const MAX: usize = 6;
 
 #[derive(Default)]
@@ -46,6 +48,11 @@ fn card(i: usize) -> (f32, f32) {
     (PAD + i as f32 * (W + PAD), PAD)
 }
 
+/// How many fit side by side on a screen this wide.
+fn fitting(screen: f32) -> usize {
+    (((screen - 2.0 * EDGE - PAD) / (W + PAD)) as usize).clamp(1, MAX)
+}
+
 /// Fits the source in the box keeping its aspect ratio: (x, y, width, height).
 fn fit(w: f32, h: f32) -> (f32, f32, f32, f32) {
     let k = (W / w.max(1.0)).min(H / h.max(1.0));
@@ -65,7 +72,7 @@ pub fn show(windows: &[isize], x: i32, bottom: i32, screen: (i32, i32), scale: f
     let Some(hwnd) = window() else { return };
     let mut cards = Vec::new();
     unsafe {
-        for w in windows.iter().take(MAX) {
+        for w in windows.iter().take(fitting((screen.1 - screen.0) as f32 / scale)) {
             let source = HWND(*w as _);
             let Ok(thumb) = DwmRegisterThumbnail(hwnd, source) else { continue };
             let size = DwmQueryThumbnailSourceSize(thumb).unwrap_or(SIZE { cx: 16, cy: 9 });
@@ -89,7 +96,7 @@ pub fn show(windows: &[isize], x: i32, bottom: i32, screen: (i32, i32), scale: f
         }
         let size = (px(card(cards.len()).0), px(2.0 * PAD + TITLE + H));
         STATE.with_borrow_mut(|s| *s = State { hwnd, scale, colors: (rgb(back), rgb(ink)), cards, shown: windows.to_vec() });
-        let left = (x - size.0 / 2).min(screen.1 - size.0 - px(8.0)).max(screen.0 + px(8.0));
+        let left = (x - size.0 / 2).min(screen.1 - size.0 - px(EDGE)).max(screen.0 + px(EDGE));
         let _ = SetWindowPos(hwnd, Some(HWND_TOPMOST), left, bottom - size.1, size.0, size.1, SWP_NOACTIVATE | SWP_SHOWWINDOW);
         let _ = InvalidateRect(Some(hwnd), None, true);
     }
@@ -206,6 +213,14 @@ mod tests {
             let (x, y, fw, fh) = fit(w, h);
             assert!(x >= -0.01 && y >= -0.01 && x + fw <= W + 0.01 && y + fh <= H + 0.01);
             assert!((fw * h - fh * w).abs() < 1.0);
+        }
+    }
+
+    #[test]
+    fn a_narrow_screen_shows_fewer() {
+        for (screen, n) in [(2560.0, MAX), (1080.0, 5), (720.0, 3), (100.0, 1)] {
+            assert_eq!(fitting(screen), n);
+            assert!(n == 1 || card(n).0 + 2.0 * EDGE <= screen);
         }
     }
 }

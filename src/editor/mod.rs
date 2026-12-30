@@ -8,7 +8,7 @@ use crate::image::{self, Pixels};
 use crate::marks::{self, Canvas, Mark, Shape};
 use crate::service::{News, Outbox, WM_NEWS};
 use crate::window::{self, Program};
-use crate::{focus, i18n, log, ocr, shot, sys, theme};
+use crate::{focus, i18n, keys, log, ocr, packed, shot, sys, theme};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -22,7 +22,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{Error, PCWSTR, Result, w};
 
-const CLASS: PCWSTR = w!("WinPerch.Editor");
+pub const CLASS: PCWSTR = w!("WinPerch.Editor");
 /// Share of the screen the window may take.
 const SHARE: f32 = 0.88;
 /// A drag shorter than this (in picture preview pixels) is a slip, not a mark.
@@ -84,7 +84,7 @@ struct Editor {
     hover: Option<Part>,
     down: Option<Part>,
     note: Option<String>,
-    /// Esc was pressed once with unsaved marks.
+    /// Asked once to close with unsaved marks.
     leaving: bool,
     /// Text is being read.
     reading: bool,
@@ -101,14 +101,14 @@ struct Picture {
 impl Picture {
     fn open(path: &Path) -> Result<Self> {
         let bytes = std::fs::read(path).map_err(|e| Error::new(E_FAIL, e.to_string()))?;
-        let (w, h, px) = image::decode(&bytes)?;
+        let (w, h, px) = packed::decode(&bytes)?;
         Ok(Self { w, h, px })
     }
 
     /// Smaller copy that fits; never enlarged.
     fn fitted(&self, room: (u32, u32)) -> Result<Self> {
         let (w, h) = image::fit((self.w, self.h), room);
-        let px = if (w, h) == (self.w, self.h) { self.px.clone() } else { image::resize((self.w, self.h), &self.px, (w, h))? };
+        let px = if (w, h) == (self.w, self.h) { self.px.clone() } else { packed::resize((self.w, self.h), &self.px, (w, h))? };
         Ok(Self { w, h, px })
     }
 
@@ -174,7 +174,20 @@ impl Editor {
         Ok(())
     }
 
-    fn close(&self) {
+    /// Closes; marks are not lost to a single key or click.
+    fn leave(&mut self) {
+        if self.marks.is_empty() || self.leaving {
+            return self.close();
+        }
+        self.say(i18n::t("editor.esc_again").into());
+        self.leaving = true;
+        // It may have been closed from the taskbar while something else stood over it.
+        focus::bring(self.hwnd);
+    }
+
+    fn close(&mut self) {
+        // Saved or given up: nothing holds the window back.
+        self.marks.clear();
         unsafe {
             let _ = PostMessageW(Some(self.hwnd), WM_CLOSE, WPARAM(0), LPARAM(0));
         }
@@ -222,8 +235,9 @@ impl Editor {
         self.dirty = true;
     }
 
+    /// What is still being drawn goes before what is finished.
     fn undo(&mut self) {
-        if self.marks.pop().is_some() {
+        if self.draft.take().is_some() || self.marks.pop().is_some() {
             self.refresh(true);
         }
     }
@@ -266,6 +280,9 @@ impl Editor {
     }
 
     fn press(&mut self, part: Part) {
+        if part == Part::Close {
+            return self.leave();
+        }
         self.quiet();
         match part {
             Part::Tool(t) => self.tool = t,
@@ -273,21 +290,19 @@ impl Editor {
             Part::Undo => self.undo(),
             Part::Text => self.read_text(),
             Part::Save => self.save(),
-            Part::Close => self.close(),
+            Part::Close => {}
         }
     }
 
-    fn key(&mut self, key: VIRTUAL_KEY) {
-        let ctrl = unsafe { GetKeyState(VK_CONTROL.0 as i32) } < 0;
+    /// `held`: the key has not been let go since it was pressed.
+    fn key(&mut self, key: VIRTUAL_KEY, held: bool) {
+        let ctrl = keys::ctrl();
         match key {
-            VK_ESCAPE if self.draft.take().is_some() => self.refresh(false),
-            // Marks are not lost to a single key.
-            VK_ESCAPE if !self.marks.is_empty() && !self.leaving => {
-                self.say(i18n::t("editor.esc_again").into());
-                self.leaving = true;
-            }
-            VK_ESCAPE => self.close(),
             VK_Z if ctrl => self.press(Part::Undo),
+            // A finger resting on Esc or Enter asked for one thing, not for several.
+            _ if held => {}
+            VK_ESCAPE if self.draft.take().is_some() => self.refresh(false),
+            VK_ESCAPE => self.leave(),
             VK_S if ctrl => self.press(Part::Save),
             VK_RETURN => self.press(Part::Save),
             _ => {}
@@ -392,7 +407,9 @@ impl Program for Editor {
                     self.refresh(false);
                 }
             }
-            WM_KEYDOWN => self.key(VIRTUAL_KEY(wp.0 as u16)),
+            WM_KEYDOWN => self.key(VIRTUAL_KEY(wp.0 as u16), lp.0 & 1 << 30 != 0),
+            // Only comes while there are marks.
+            WM_CLOSE => self.leave(),
             WM_ACTIVATE if wp.0 & 0xffff != WA_INACTIVE as usize => unsafe {
                 let _ = SetFocus(Some(self.hwnd));
             },
@@ -413,6 +430,8 @@ impl Program for Editor {
             WM_SETTINGCHANGE => self.dirty = true,
             _ => {}
         }
+        window::ask_before_closing(!self.marks.is_empty());
+        window::asking(self.leaving);
     }
 }
 
@@ -447,7 +466,7 @@ mod tests {
             RoInitialize(RO_INIT_SINGLETHREADED).unwrap();
             let _queue = window::glass_queue().unwrap();
             let path = std::env::temp_dir().join(format!("winperch-editor-{}.png", std::process::id()));
-            std::fs::write(&path, image::encode_png(3000, 1500, &vec![255; 3000 * 1500 * 4]).unwrap()).unwrap();
+            std::fs::write(&path, packed::encode_png(3000, 1500, &vec![255; 3000 * 1500 * 4]).unwrap()).unwrap();
             let hwnd = CreateWindowExW(WS_EX_NOREDIRECTIONBITMAP, w!("STATIC"), None, WS_POPUP, 0, 0, 10, 10, None, None, None, None).unwrap();
             let (tx, _rx) = channel();
             let made = Editor::new(hwnd, path.clone(), Outbox { tx, hwnd: 0 });
@@ -481,11 +500,31 @@ mod tests {
             assert_eq!(e.marks.len(), 1);
             e.on_message(WM_KEYDOWN, WPARAM(VK_ESCAPE.0 as usize), LPARAM(0));
             assert!(e.leaving && e.note.is_some() && e.marks.len() == 1);
+            // Held down it is still one key.
+            (0..5).for_each(|_| e.on_message(WM_KEYDOWN, WPARAM(VK_ESCAPE.0 as usize), LPARAM(1 << 30)));
+            assert_eq!(e.marks.len(), 1);
             e.on_message(WM_TIMER, WPARAM(T_NOTE), LPARAM(0));
             assert!(!e.leaving && e.note.is_none());
+            // The X and the taskbar ask as well.
+            click(&mut e, Part::Close);
+            assert!(e.leaving && e.note.is_some() && e.marks.len() == 1);
+            e.quiet();
+            e.on_message(WM_CLOSE, WPARAM(0), LPARAM(0));
+            assert!(e.leaving && e.marks.len() == 1);
+            e.quiet();
+            // AltGr+Z types a letter on some keyboards.
+            keys::hold(&[VK_CONTROL, VK_MENU]);
+            e.on_message(WM_KEYDOWN, WPARAM(VK_Z.0 as usize), LPARAM(0));
+            keys::hold(&[]);
+            assert_eq!(e.marks.len(), 1);
             click(&mut e, Part::Undo);
             assert!(e.marks.is_empty() && e.shown.bgra == clean);
             assert!(e.gfx.is_some());
+            // Asked twice it goes, and nothing holds it back.
+            drag(&mut e, a, b);
+            click(&mut e, Part::Close);
+            click(&mut e, Part::Close);
+            assert!(e.marks.is_empty());
         };
         std::thread::spawn(run).join().unwrap();
     }

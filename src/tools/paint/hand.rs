@@ -3,8 +3,9 @@
 use super::brush::{self, Point, Stroke};
 use super::sheet::Area;
 use super::view::Tool;
-use super::{Paint, letters};
+use super::{Paint, files, letters};
 use crate::gfx::Rect;
+use crate::i18n;
 
 const WHITE: brush::Paint = [255; 3];
 /// The marker lets what is under it show.
@@ -66,11 +67,12 @@ impl Paint {
             _ => {}
         }
         let (color, width) = (self.paint(), self.thick().unwrap_or(1.0));
+        let (hand, shape) = (self.by_hand(p, width), brush::on_grid(p, width));
         match self.tool {
-            Tool::Pen => self.action = Action::Stroke(Stroke::new(&mut self.sheet, p, width, color, 1.0)),
-            Tool::Marker => self.action = Action::Stroke(Stroke::new(&mut self.sheet, p, width, color, SEE_THROUGH)),
-            Tool::Eraser => self.action = Action::Stroke(Stroke::new(&mut self.sheet, p, width, WHITE, 1.0)),
-            Tool::Line | Tool::Arrow | Tool::Box | Tool::Ellipse => self.action = Action::Shape { from: p },
+            Tool::Pen => self.action = Action::Stroke(Stroke::new(&mut self.sheet, hand, width, color, 1.0)),
+            Tool::Marker => self.action = Action::Stroke(Stroke::new(&mut self.sheet, hand, width, color, SEE_THROUGH)),
+            Tool::Eraser => self.action = Action::Stroke(Stroke::new(&mut self.sheet, hand, width, WHITE, 1.0)),
+            Tool::Line | Tool::Arrow | Tool::Box | Tool::Ellipse => self.action = Action::Shape { from: shape },
             Tool::Fill => brush::fill(&mut self.sheet, p, color),
             Tool::Picker => self.pick(p),
             Tool::Crop => self.action = Action::Crop { from: self.inside(p), to: self.inside(p), held: true },
@@ -80,16 +82,23 @@ impl Paint {
         self.frame.dirty = true;
     }
 
+    /// Seen enlarged, the hand is more exact than whole pixels; only a thin line still fills them.
+    fn by_hand(&self, p: Point, width: f32) -> Point {
+        if self.zoom <= 1.0 || width < 2.0 { brush::on_grid(p, width) } else { p }
+    }
+
     fn inside(&self, p: Point) -> Point {
         (p.0.clamp(0.0, self.sheet.w as f32), p.1.clamp(0.0, self.sheet.h as f32))
     }
 
     pub(super) fn hand_moved(&mut self, p: Point, shift: bool) {
         let (color, width, end) = (self.paint(), self.thick().unwrap_or(1.0), self.inside(p));
+        let hand = self.by_hand(p, width);
         match &mut self.action {
-            Action::Stroke(s) => s.to(&mut self.sheet, p),
+            Action::Stroke(s) => s.to(&mut self.sheet, hand),
             Action::Shape { from } => {
                 if let Some(shape) = self.tool.shape() {
+                    let p = brush::on_grid(p, width);
                     let to = if shift { brush::straight(shape, *from, p) } else { p };
                     brush::shape(&mut self.sheet, shape, *from, to, width, color);
                 }
@@ -163,7 +172,7 @@ impl Paint {
         match c {
             Some(c) if text.chars().count() < 300 => text.push(c),
             Some(_) => {}
-            None => drop(text.pop()),
+            None => text.truncate(crate::letters::before(text, text.len())),
         }
         self.show_text();
         true
@@ -172,7 +181,12 @@ impl Paint {
     /// Puts a picture on the sheet, still to be moved. An untouched sheet becomes the picture itself.
     pub(super) fn paste(&mut self, w: u32, h: u32, px: Vec<u8>) {
         self.apply();
-        if self.sheet.untouched() && self.path.is_none() {
+        let whole = self.sheet.untouched() && self.path.is_none();
+        let (wide, high) = if whole { (w, h) } else { (w.max(self.sheet.w), h.max(self.sheet.h)) };
+        if !files::can_show(wide, high) {
+            return self.say(i18n::t("tools.paint.too_large"));
+        }
+        if whole {
             self.sheet.replace(w, h, px);
             return self.fit(false);
         }
@@ -201,8 +215,12 @@ impl Paint {
     }
 
     pub(super) fn cancel(&mut self) {
+        let size = self.sheet.size();
         self.action = Action::None;
-        self.sheet.drop_draft();
+        self.sheet.give_up();
+        if self.sheet.size() != size {
+            self.fit(false);
+        }
         self.frame.dirty = true;
     }
 

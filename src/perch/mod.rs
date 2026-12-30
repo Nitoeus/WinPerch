@@ -2,6 +2,8 @@
 
 mod alarm;
 mod away;
+mod bubbles;
+mod caps;
 mod input;
 mod news;
 pub mod others;
@@ -12,6 +14,7 @@ mod tray_icon;
 pub mod view;
 
 pub use rest::{rest_for, rest_shape};
+use bubbles::{BATTERY, REMINDER_MS, SUMMARY_MS};
 use input::raw_key;
 use rest::rest_as;
 
@@ -32,7 +35,7 @@ use crate::flow::Flow;
 use crate::shadow::{self, Shadow};
 use crate::window::{self, FrontWatch, Program, WM_FRONT, WM_PICTURES, WM_SETTINGS, WM_SHOOT, WM_SIZES, taskbar_created};
 use crate::focus::is_overlay;
-use crate::{audio, badges, bands, brightness, clips, dock, drop as drops, log, media, notes, own, picker, quiet, radios, shot, sides, size, spectrum, stats, taskbar, tasks, theme, tools, update};
+use crate::{audio, badges, bands, brightness, clips, dock, drop as drops, keys, log, media, notes, own, quiet, radios, shot, sides, size, spectrum, stats, taskbar, tasks, theme, tools, update};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
@@ -66,6 +69,8 @@ const T_PROGRESS: usize = 5;
 const T_LAYOUT: usize = 6;
 const T_DUE: usize = 7;
 const T_ALARM: usize = 11;
+/// Bubbles that found no room when they came.
+const T_WAIT: usize = 13;
 const T_WAVE: usize = 12;
 const T_FRONT: usize = 9;
 const T_BACK: usize = 10;
@@ -84,9 +89,7 @@ const LOW_BATTERY: u8 = 20;
 const HOLD: u8 = 55;
 /// About 3 seconds: a page became smaller under the cursor.
 const SHRUNK: u8 = 16;
-const REMINDER_MS: u32 = 10_000;
-/// Summary shown after returning from full screen.
-const SUMMARY_MS: u32 = 5000;
+
 /// A dropped file waits this many seconds for a choice.
 const FORGET: u64 = 60;
 
@@ -138,8 +141,8 @@ pub struct App {
     full: bool,
     /// Last open page.
     last_page: View,
-    /// Reminder that came while the side perch was busy.
-    late: Option<Popup>,
+    /// Bubbles to be shown once there is room.
+    waiting: Vec<Popup>,
     /// The notification count when a side perch opens is not counted as new.
     counted: bool,
     gfx: Option<Gfx>,
@@ -172,8 +175,10 @@ pub struct App {
     /// Last cursor position.
     cursor: (f32, f32),
     query_id: u64,
+    /// The search last answered, and Enter pressed before its answer: as administrator? with Ctrl?
+    answered: u64,
+    enter: Option<(bool, bool)>,
     came_from: HWND,
-    caps: bool,
     caps_down: bool,
     watch: FrontWatch,
     media_tx: Sender<media::Cmd>,
@@ -188,6 +193,8 @@ pub struct App {
     /// A reminder ringing while hidden is heard once; the bubble comes when the perch is visible.
     beeped: i64,
     alarms: Vec<crate::alarms::Alarm>,
+    /// Alarms nobody answered, or found too late to ring; told once nothing rings.
+    unheard: Vec<crate::alarms::Alarm>,
     reminders: Vec<Reminder>,
     news: Receiver<News>,
     job_id: u64,
@@ -208,7 +215,7 @@ impl App {
         let (audio_tx, rx) = channel();
         audio::start(out.clone(), audio_tx.clone(), rx);
         let (bright_tx, rx) = channel();
-        brightness::start(out.clone(), rx);
+        brightness::start(out.clone(), rx, None);
         let (radio_tx, rx) = channel();
         radios::start(out.clone(), radio_tx.clone(), rx);
         let (clip_tx, rx) = channel();
@@ -223,11 +230,13 @@ impl App {
         Ok(Self::with(hwnd, None, out, news, wires))
     }
 
-    /// Perch of a side screen; its services are those of the main perch.
+    /// Perch of a side screen; its services are those of the main perch, except for the brightness of its own screen.
     pub(in crate::perch) fn side(hwnd: HWND, screen: String, wires: Wires) -> (Self, Outbox) {
         let (tx, news) = channel();
         let out = Outbox { tx, hwnd: hwnd.0 as isize };
-        (Self::with(hwnd, Some(screen), out.clone(), news, wires), out)
+        let (bright, rx) = channel();
+        brightness::start(out.clone(), rx, Some(screen.clone()));
+        (Self::with(hwnd, Some(screen), out.clone(), news, Wires { bright, ..wires }), out)
     }
 
     fn wires(&self) -> Wires {
@@ -252,12 +261,15 @@ impl App {
             mic_muted: None,
             brightness: None,
             wifi: None,
+            network: None,
             bluetooth: None,
             dark: sys::dark_mode(),
             battery: sys::battery(),
             popup: None,
             query: Default::default(),
+            trouble: None,
             hits: Vec::new(),
+            looking: true,
             picked: 0,
             hover: None,
             hotkey: "",
@@ -300,7 +312,7 @@ impl App {
             monitor: HMONITOR::default(),
             full: false,
             last_page: View::Home,
-            late: None,
+            waiting: Vec::new(),
             gfx: None,
             scale: 1.0,
             shadow: Shadow::new(),
@@ -324,8 +336,9 @@ impl App {
             drag: None,
             cursor: (0.0, 0.0),
             query_id: 0,
+            answered: 0,
+            enter: None,
             came_from: HWND::default(),
-            caps: unsafe { GetKeyState(VK_CAPITAL.0 as i32) } & 1 != 0,
             caps_down: false,
             watch: FrontWatch::new(),
             media_tx: wires.media,
@@ -339,6 +352,7 @@ impl App {
             stats_tx: wires.stats,
             beeped: 0,
             alarms: Vec::new(),
+            unheard: Vec::new(),
             reminders: Vec::new(),
             news,
             job_id: 0,
@@ -518,7 +532,7 @@ impl App {
         if let Some(p) = pages::of(v) {
             p.opened(self);
         }
-        self.scene.hover = None;
+        (self.scene.hover, self.scene.trouble) = (None, None);
         self.scene.top = 0;
         self.drag = None;
         // The page before may have been larger, with the button that opened this one below its end.
@@ -558,21 +572,7 @@ impl App {
         if matches!(v, View::Rest | View::Slim) || self.free() {
             self.timer(T_DUE, 400);
         }
-    }
-
-    /// Can a bubble come up? It still shows the perch hidden by the option; not in full screen.
-    fn free(&self) -> bool {
-        match self.scene.view {
-            View::Rest | View::Slim | View::Popup => true,
-            View::Hidden => !self.full && !self.off,
-            _ => false,
-        }
-    }
-
-    /// Bubble shown on this and the other perches together.
-    fn announce(&mut self, icon: char, title: String, ms: u32, target: Option<Goal>) {
-        others::pass(self.hwnd, News::Say { icon, title: title.clone(), ms, target });
-        self.popup(Popup { icon, title, level: None, track: false, ms, target });
+        self.call_waiting();
     }
 
     fn list_changed(&mut self) {
@@ -663,47 +663,6 @@ impl App {
         }
     }
 
-    fn popup(&mut self, p: Popup) {
-        if !self.free() {
-            if self.side.is_some() && p.ms == REMINDER_MS {
-                self.late = Some(p);
-                return;
-            }
-            // Notifications are counted separately; volume and track bubbles are not summarised.
-            if let (Some(a), Some(to)) = (&mut self.away, p.target)
-                && !p.track
-                && to != Goal::Page(View::Notes)
-            {
-                a.missed(p.title);
-            }
-            return;
-        }
-        // An alarm stays until it is answered.
-        if self.alarm_shown() {
-            if self.side.is_some() && p.ms == REMINDER_MS {
-                self.late = Some(p);
-            }
-            return;
-        }
-        // A volume or track bubble must not ride over a reminder.
-        if self.reminding() && p.ms != REMINDER_MS {
-            return;
-        }
-        // A bubble of the same kind (volume scrolling) is updated without fading.
-        let same = self.scene.view == View::Popup && self.scene.popup.as_ref().is_some_and(|o| o.level.is_some() && p.level.is_some());
-        // Reminders and summaries stay long enough to read; the others' duration is chosen.
-        let ms = if matches!(p.ms, REMINDER_MS | SUMMARY_MS) { p.ms } else { p.ms * [60, 100, 180][options::get(Opt::SayTime).min(2) as usize] / 100 };
-        self.scene.popup = Some(p);
-        if self.scene.view == View::Popup && !same {
-            self.fade.snap(0.0);
-        }
-        self.show(View::Popup);
-        self.timer(T_POPUP, ms);
-    }
-
-    fn say(&mut self, icon: char, title: &str) {
-        self.popup(Popup { icon, title: title.into(), level: None, track: false, ms: 1500, target: None });
-    }
 
     /// Chooses the resting style based on the foreground window.
     fn front_changed(&mut self, new_window: bool) {
@@ -900,20 +859,11 @@ impl Program for App {
                     if let Some(act) = view::act_at(&self.scene, x, y) {
                         self.press(act, x);
                     }
-                } else if matches!(self.scene.view, View::Rest | View::Slim | View::Popup) && !view::reach(&[view::shape(&self.scene)]).has(x, y) {
-                    // On a page that is still closing, not on the closed perch: it must not open again.
-                } else if let Some(Goal::Note(id)) = self.scene.popup.as_ref().filter(|_| self.scene.view == View::Popup).and_then(|p| p.target) {
-                    own::open_note(id);
-                    self.show(self.base);
-                } else if self.reminding() {
-                    self.open_page(View::Tasks);
-                } else if self.scene.view == View::Popup
-                    && let Some(Goal::Page(page)) = self.scene.popup.as_ref().and_then(|p| p.target)
-                {
-                    self.open_page(page);
                 } else if matches!(self.scene.view, View::Rest | View::Slim | View::Popup) {
-                    let v = self.first_page();
-                    self.show(v);
+                    // On a page that is still closing, not on the closed perch: it must not open again.
+                    if view::reach(&[view::shape(&self.scene)]).has(x, y) {
+                        self.tapped();
+                    }
                 } else if let Some(act) = view::act_at(&self.scene, x, y) {
                     if !act.drags() {
                         self.flow.tap();
@@ -941,11 +891,13 @@ impl Program for App {
                 self.end_drag();
             }
             WM_MOUSEWHEEL => {
-                let notches = (wp.0 >> 16) as i16 as f32 / 120.0;
-                if pages::of(self.scene.view).is_some_and(|p| p.scroll(self, notches > 0.0)) {
-                    return;
-                }
-                let _ = self.audio_tx.send(audio::Cmd::Step(notches * VOLUME_STEP));
+                let Some(page) = pages::of(self.scene.view).filter(|p| p.wheel(&self.scene)) else {
+                    // The volume follows every small part a touchpad sends.
+                    let part = (wp.0 >> 16) as i16 as f32 / 120.0;
+                    return drop(self.audio_tx.send(audio::Cmd::Step(part * VOLUME_STEP)));
+                };
+                let n = keys::notches(wp);
+                (0..n.abs()).for_each(|_| page.scroll(self, n > 0));
             }
             WM_KEYDOWN if self.scene.typing() => self.on_key(VIRTUAL_KEY(wp.0 as u16)),
             WM_CHAR if self.scene.typing() => self.on_char(wp.0 as u32),
@@ -970,22 +922,26 @@ impl Program for App {
                     return;
                 }
                 // Repeats while held down do not change state.
-                if down && !std::mem::replace(&mut self.caps_down, down) {
-                    self.caps = !self.caps;
-                    if options::on(Opt::SayCaps) {
-                        let title = if self.caps { i18n::t("perch.caps_lock_on") } else { i18n::t("perch.caps_lock_off") };
-                        self.announce('\u{E72E}', title.into(), 1500, None);
-                    }
+                if down && !std::mem::replace(&mut self.caps_down, down) && options::on(Opt::SayCaps) {
+                    caps::look(self.hwnd);
                 }
                 self.caps_down = down;
+            }
+            caps::WM_CAPS => {
+                let title = if wp.0 != 0 { i18n::t("perch.caps_lock_on") } else { i18n::t("perch.caps_lock_off") };
+                self.announce('\u{E72E}', title.into(), 1500, None);
             }
             WM_TIMER => self.on_timer(wp.0),
             WM_ALARMS => self.read_alarms(),
             WM_REMINDERS => self.read_reminders(),
             WM_FRONT => self.front_changed(wp.0 != 0),
             WM_SHOOT => self.shoot_by_key(wp.0 != 0),
-            WM_PICTURES => self.in_pictures(wp.0 != 0),
-            WM_SETTINGS if wp.0 == 0 => self.open_settings(),
+            WM_PICTURES => {
+                self.stay_in_pictures(wp.0 != 0);
+                if self.side.is_none() {
+                    others::tell(WM_PICTURES, wp.0);
+                }
+            }            WM_SETTINGS if wp.0 == 0 => self.open_settings(),
             WM_SETTINGS if wp.0 == 2 => {
                 self.scene.section = view::Section::Wave;
                 self.scene.top = 0;
@@ -1021,6 +977,12 @@ impl Program for App {
                 self.on_power();
                 self.ring();
                 self.look_at_alarms();
+            }
+            WM_TIMECHANGE => {
+                self.clock_timer();
+                self.ring();
+                self.look_at_alarms();
+                self.dirty = true;
             }
             WM_TRAY if matches!(lp.0 as u32 & 0xffff, WM_RBUTTONUP | WM_LBUTTONUP) => self.tray_menu(),
             m if m == taskbar_created() && self.side.is_none() => self.tray(NIM_ADD),

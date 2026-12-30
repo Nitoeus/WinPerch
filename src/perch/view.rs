@@ -13,7 +13,7 @@ use crate::mixer::Mixer;
 use crate::search::Hit;
 use crate::shadow::Cast;
 use crate::shot::{Shot, What};
-use crate::{glide, i18n};
+use crate::{glide, i18n, ruler};
 use crate::sys::{self, Battery};
 use crate::tasks::{self, Task};
 use crate::theme::{Theme, glass, percent, theme};
@@ -235,12 +235,18 @@ pub struct Scene {
     pub mic_muted: Option<bool>,
     pub brightness: Option<f32>,
     pub wifi: Option<bool>,
+    /// The Wi-Fi network this computer is on.
+    pub network: Option<String>,
     pub bluetooth: Option<bool>,
     pub dark: bool,
     pub battery: Option<Battery>,
     pub popup: Option<Popup>,
     pub query: Input,
+    /// Why Enter did not work; told in the box until something is typed.
+    pub trouble: Option<&'static str>,
     pub hits: Vec<Hit>,
+    /// The search has not found all of them yet.
+    pub looking: bool,
     pub picked: usize,
     pub hover: Option<Act>,
     pub hotkey: &'static str,
@@ -452,9 +458,29 @@ pub fn row_button(v: View, i: usize) -> Rect {
     Rect::new(r.x + r.w - 40.0, r.y + 6.0, 32.0, 32.0)
 }
 
-pub fn page_tab(i: usize) -> Rect {
-    let n = pages::tabs().count() as f32;
-    Rect::new(CANVAS_W / 2.0 - (n * 36.0 - 4.0) / 2.0 + i as f32 * 36.0, 4.0, 32.0, 32.0)
+const TAB: f32 = 33.0;
+/// Where the name of the open tab begins, and the room after it.
+const TAB_NAME: (f32, f32) = (34.0, 12.0);
+
+/// Tabs of the pages and their places. The open one also says its name.
+pub fn page_tabs(open: Option<View>) -> Vec<(View, char, Rect)> {
+    let wide = |v: View| match pages::of(v).filter(|_| open == Some(v)) {
+        Some(p) => TAB_NAME.0 + ruler::width(p.name(), HEADING).ceil() + TAB_NAME.1,
+        None => TAB,
+    };
+    let all: Vec<_> = pages::tabs().map(|(v, icon)| (v, icon, wide(v))).collect();
+    let mut x = ((CANVAS_W - all.iter().map(|t| t.2).sum::<f32>()) / 2.0).round();
+    let at = |w: f32| {
+        x += w;
+        Rect::new(x - w, 5.0, w, 32.0)
+    };
+    let places: Vec<Rect> = all.iter().map(|t| t.2).map(at).collect();
+    all.into_iter().zip(places).map(|((v, icon, _), r)| (v, icon, r)).collect()
+}
+
+/// The tab that belongs to the open page.
+fn open_tab(s: &Scene) -> Option<View> {
+    pages::of(s.view).map(|p| p.tab())
 }
 
 /// The knob at the end overflows the line; the overflowing half can be grabbed too.
@@ -466,7 +492,7 @@ pub fn grip(r: Rect) -> Rect {
 pub fn zones(s: &Scene) -> Vec<(Rect, Act)> {
     let mut z = Vec::new();
     if s.view.is_page() {
-        z.extend(pages::tabs().enumerate().map(|(i, (v, _))| (page_tab(i), Act::Page(v))));
+        z.extend(page_tabs(open_tab(s)).into_iter().map(|(v, _, r)| (r, Act::Page(v))));
     }
     if let Some(p) = pages::of(s.view) {
         p.zones(s, &mut z);
@@ -630,14 +656,12 @@ pub fn field(g: &mut Gfx, s: &Scene) {
     card(g, t, f, 20.0);
     g.icon(if listing || s.view == View::Apps { '\u{E710}' } else { '\u{E721}' }, Rect::new(f.x + 12.0, f.y, 20.0, f.h), 140, s.accent());
     let mut line = field_line(s.view);
-    if s.query.is_empty() {
-        let hint = i18n::t(match s.view {
-            View::Tasks => "perch.view.buy_milk_tea_5",
-            View::Apps => "perch.view.quick_note",
-            _ => "perch.view.search_apps_files_or",
-        });
-        g.text(hint, line, TYPED, t.dim);
-    }
+    let hint = i18n::t(match s.view {
+        View::Tasks => "perch.view.buy_milk_tea_5",
+        View::Apps => "perch.view.quick_note",
+        _ => "perch.view.search_apps_files_or",
+    });
+    s.query.hint(g, hint, line, TYPED, t.dim);
     if listing && !s.query.is_empty() {
         // What was understood is visible while typing.
         let now = sys::now();
@@ -647,6 +671,10 @@ pub fn field(g: &mut Gfx, s: &Scene) {
             line.w -= g.width(&when, TINY) + 14.0;
         }
     }
+    if let Some(why) = s.trouble {
+        g.text(why, line, SMALL.align(Align::Right), t.late);
+        line.w -= g.width(why, SMALL) + 14.0;
+    }
     s.query.draw(g, line, TYPED, t.ink, Some(s.accent()));
 }
 
@@ -655,22 +683,29 @@ pub fn slider(g: &mut Gfx, s: &Scene, r: Rect, v: f32) {
     plate::slider(g, &s.theme(), r, v, s.accent());
 }
 
-/// Icon tabs at the top; a dot under the open one.
+/// Icon tabs at the top. The open one stands on a ground of its own with its name beside the icon.
 pub fn tabs(g: &mut Gfx, s: &Scene) {
     let t = &s.theme();
-    let open = pages::of(s.view).map(|p| p.tab());
-    for (i, (view, icon)) in pages::tabs().enumerate() {
-        let r = page_tab(i);
+    let open = open_tab(s);
+    let all = page_tabs(open);
+    if let Some((.., r)) = all.iter().find(|(v, ..)| Some(*v) == open) {
+        plate::opened(g, t, glide::place("tab", *r), R_MEDIUM);
+    }
+    for (view, icon, r) in all {
+        // The others make room as the ground passes.
+        let r = Rect { x: glide::to(("tab", view), r.x, glide::CROSS), ..r };
         let here = open == Some(view);
         let over = s.hover == Some(Act::Page(view));
-        plate::hover_app(g, t, r, R_SMALL, over);
-        let size = (160.0 * plate::growth(r, over)).round() as u32;
-        g.icon(icon, r, size, if here || over { t.ink } else { t.dim });
+        let sign = Rect { w: TAB, ..r };
+        plate::hover_app(g, t, if here { r } else { sign.inset(0.5) }, R_MEDIUM, over && !here);
+        let size = (160.0 * plate::growth(sign, over && !here)).round() as u32;
+        let ink = if over { t.ink } else { t.dim };
+        g.icon(icon, if here { Rect { x: r.x + 2.0, ..sign } } else { sign }, size, if here { s.accent() } else { ink });
         if view == View::Notes && s.unread_notes > 0 {
-            g.fill(Rect::new(r.x + r.w - 9.0, r.y + 4.0, 7.0, 7.0), 3.5, Color::hex(0xCF5C62));
+            g.fill(Rect::new(r.x + TAB - 10.0, r.y + 5.0, 7.0, 7.0), 3.5, Color::hex(0xCF5C62));
         }
-        if here {
-            g.fill(glide::place("dot", Rect::new(r.x + 14.0, r.y + 30.0, 4.0, 4.0)), 2.0, t.ink);
+        if let Some(p) = pages::of(view).filter(|_| here) {
+            g.text(p.name(), Rect::new(r.x + TAB_NAME.0, r.y, r.w - TAB_NAME.0, r.h), HEADING, t.ink);
         }
     }
 }
@@ -710,14 +745,14 @@ pub(super) mod tests {
         let outs = ["Hoparlör (Realtek(R) Audio)", "Kulaklık (Arctis Nova 7 Wireless)", "LG ULTRAGEAR (NVIDIA High Definition Audio)"];
         Mixer {
             devices: (0..devices).map(|i| Device { id: i.to_string(), name: outs[i % 3].into(), on: i == 1 }).collect(),
-            apps: (0..apps).map(|i| Channel { key: i.to_string(), name: names[i % 4].into(), icon: crate::search::shell_icon(["C:\\Windows\\regedit.exe", "C:\\Windows\\notepad.exe"][i % 2]), level: 1.0 - i as f32 * 0.07, muted: i == 1 }).collect(),
+            apps: (0..apps).map(|i| Channel { key: i.to_string(), name: names[i % 4].into(), icon: crate::search::sample_icon(["C:\\Windows\\regedit.exe", "C:\\Windows\\notepad.exe"][i % 2]), level: 1.0 - i as f32 * 0.07, muted: i == 1 }).collect(),
         }
     }
 
     pub fn scene(view: View) -> Scene {
         Scene {
-            view, media: None, volume: Some((0.5, false)), mixer: mixer(12, 9), mic_muted: Some(false), brightness: Some(0.5), wifi: Some(true), bluetooth: None, dark: true,
-            battery: None, popup: None, query: Input::default(), hits: Vec::new(), picked: 0, hover: None, hotkey: "", top: 0, dock: true, autostart: false,
+            view, media: None, volume: Some((0.5, false)), mixer: mixer(12, 9), mic_muted: Some(false), brightness: Some(0.5), wifi: Some(true), network: Some("Ev".into()), bluetooth: None, dark: true,
+            battery: None, popup: None, query: Input::default(), trouble: None, hits: Vec::new(), looking: false, picked: 0, hover: None, hotkey: "", top: 0, dock: true, autostart: false,
             screen_list: vec![
                 crate::sides::ScreenInfo { name: "\\\\.\\DISPLAY1".into(), main: true, rect: (0, 0, 2560, 1440), mode: crate::sides::Mode::Show, perch: true },
                 crate::sides::ScreenInfo { name: "\\\\.\\DISPLAY2".into(), main: false, rect: (2560, 0, 4480, 1080), mode: crate::sides::Mode::Tuck, perch: false },
@@ -911,6 +946,18 @@ pub(super) mod tests {
             });
         }
         let now = sys::now();
+        let note = |i: i64, (name, title, text): (&str, &str, &str)| crate::notes::Note { id: i as u32, app: String::new(), name: name.into(), icon: None, title: title.into(), text: text.into(), at: now - 40 - 5000 * i };
+        let told = [("Discord", "Ayşe", "Akşam oyuna geliyor musun?"), ("Posta", "Fatura hazır", "Aralık faturanız ekte, son ödeme 28 Aralık."), ("Takvim", "Toplantı 15 dakika sonra", "")];
+        for (dark, n) in [(true, 3), (true, 0), (false, 3)] {
+            let mut s = scene(View::Notes);
+            s.dark = dark;
+            s.notes = crate::notes::State { ready: true, denied: false, all: told.into_iter().take(n).enumerate().map(|(i, t)| note(i as i64, t)).collect() };
+            s.hover = Some(Act::OpenNote(1));
+            snapshot(&format!("inbox{}{}", if n == 0 { "-empty" } else { "" }, if dark { "" } else { "-light" }), CANVAS_W, CANVAS_H, |g| {
+                g.shadow(&cast(&shape(&s)));
+                draw(g, &s, &shape(&s), 1.0);
+            });
+        }
         let today = now.div_euclid(DAY);
         let plans = ["dişçi yarın 9:30", "rapor 18:00", "fatura 2 gün", "spor yarın 19:00", "kargo yarın 12:00", "kitap yarın 13:00", "çay yarın 15:00", "film yarın 21:00"].map(|t| tasks::parse(t, now)).to_vec();
         for (dark, name) in [true, false].into_iter().flat_map(|d| ["calendar", "calendar-empty", "shot", "shot-empty", "convert", "convert-none"].map(|n| (d, n))) {
@@ -918,7 +965,7 @@ pub(super) mod tests {
             (s.dark, s.month, s.day, s.tasks) = (dark, today, today + if name == "calendar" { 1 } else { 400 }, plans.clone());
             s.hover = Some(if name == "calendar" { Act::Day(today + 5) } else { Act::Shoot(What::Screen(1)) });
             let look = || Pixels::new(680, 190, (0..680 * 190u32).flat_map(|i| [(i % 680 / 3) as u8, (i / 680) as u8, 120, 255]).collect());
-            s.shot = (name == "shot").then(|| Shot { path: "a.png".into(), look: look() });
+            s.shot = (name == "shot").then(|| Shot { path: "a.png".into(), look: look(), copied: true });
             let mut f = files(&["C:\\Belgeler\\Yıl sonu raporu.docx"]);
             f.lacks_office = name == "convert-none";
             s.job = Job::Ready(f);

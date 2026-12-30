@@ -51,9 +51,7 @@ impl Convert {
 
     /// Result as it is shown and as it is copied. None without an amount or a rate.
     pub fn result(&self, rates: Option<&Rates>) -> Option<(String, String)> {
-        let amount = calc::number(self.amount.trim_start_matches('-'), self.marks)?;
-        let amount = if self.amount.starts_with('-') { -amount } else { amount };
-        self.of(amount, rates)
+        self.of(calc::amount(&self.amount, self.marks)?, rates)
     }
 
     fn of(&self, amount: f64, rates: Option<&Rates>) -> Option<(String, String)> {
@@ -69,7 +67,11 @@ impl Convert {
     /// Writes a sign; what an amount cannot have is ignored.
     pub fn write(&mut self, c: char) -> bool {
         match c {
-            '-' | '\u{2212}' => self.negate(),
+            // Typed first it begins a new amount, like a digit.
+            '-' | '\u{2212}' => {
+                self.begin();
+                self.negate();
+            }
             '.' | ',' | '0'..='9' => {
                 self.begin();
                 if !c.is_ascii_digit() && self.amount.contains(self.marks.decimal) {
@@ -98,12 +100,11 @@ impl Convert {
     }
 
     pub fn paste(&mut self, text: &str) {
-        let text = text.trim();
-        let less = text.starts_with(['-', '\u{2212}']);
-        if let Some(v) = calc::number(text.trim_start_matches(['-', '\u{2212}']), self.marks) {
-            self.fresh = false;
-            self.amount = calc::write(if less { -v } else { v }, self.marks).into();
-        }
+        let Some(v) = calc::amount(text, self.marks) else { return };
+        self.fresh = false;
+        // With every digit if there is room for them, otherwise with a power of ten.
+        let all = v.to_string().replace('.', &self.marks.decimal.to_string());
+        self.amount = if all.len() <= LONGEST { all } else { calc::write(v, self.marks) }.into();
     }
 
     pub fn erase(&mut self) {
@@ -145,6 +146,19 @@ mod tests {
         assert_eq!(&*c.amount, "1250,5");
         c.paste("yazı");
         assert_eq!(&*c.amount, "1250,5");
+        for (text, amount, result) in [("0,000012345", "0,000012345", "-17,777771"), ("1,5E-30", "1,5E-30", "-17,777778"), ("-2e20", "-200000000000000000000", "-1,111111111E20"), ("9E99", "9E99", "5E99")] {
+            c.paste(text);
+            assert_eq!((&*c.amount, shown(&c).as_deref()), (amount, Some(result)), "{text}");
+        }
+        // The first thing typed replaces the amount that stood there, a minus too.
+        c = Convert::new(calc::COMMA);
+        "-40".chars().for_each(|k| _ = c.write(k));
+        assert_eq!((&*c.amount, shown(&c)), ("-40", Some("-2.000,00".into())));
+        // The key that turns the sign turns that of what stands there.
+        c = Convert::new(calc::COMMA);
+        c.negate();
+        assert_eq!(&*c.amount, "-1");
+        c.set_unit(0, c.unit(1));
         // Each kind remembers its own.
         c.kind = 0;
         assert_eq!(c.unit(0).sign, "TL");

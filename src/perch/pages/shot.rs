@@ -3,6 +3,7 @@
 use super::*;
 use crate::options::{self, Opt};
 use crate::shot::{self, What};
+use crate::window::{self, WM_PICTURES};
 use crate::{editor, ocr, picker, sides};
 use windows::Win32::Graphics::Gdi::{MONITOR_DEFAULTTONEAREST, MonitorFromWindow};
 use windows::Win32::UI::WindowsAndMessaging::{ASFW_ANY, AllowSetForegroundWindow, GetForegroundWindow, SetWindowDisplayAffinity, WDA_EXCLUDEFROMCAPTURE, WDA_NONE};
@@ -97,7 +98,17 @@ impl App {
         }
     }
 
+    /// No perch on any screen makes way for a picture alone.
     pub(in crate::perch) fn in_pictures(&self, on: bool) {
+        self.stay_in_pictures(on);
+        // The main one passes it on to those of the other screens.
+        match self.side {
+            Some(_) => window::tell(crate::perch::CLASS, WM_PICTURES, on as usize),
+            None => others::tell(WM_PICTURES, on as usize),
+        }
+    }
+
+    pub(in crate::perch) fn stay_in_pictures(&self, on: bool) {
         for h in [self.hwnd, self.shadow.window()] {
             unsafe {
                 let _ = SetWindowDisplayAffinity(h, if on { WDA_NONE } else { WDA_EXCLUDEFROMCAPTURE });
@@ -116,7 +127,9 @@ impl App {
 }
 
 const BOARD: Rect = Rect::new(LEFT, DESK.y, INNER, 204.0);
-const SHOT: Rect = Rect::new(LEFT + 186.0, BOARD.y, INNER - 186.0, BOARD.h);
+const SHOT: Rect = Rect::new(LEFT + KEYS_W + 8.0, BOARD.y, INNER - KEYS_W - 8.0, BOARD.h);
+/// The buttons on the left are as wide as their keys need.
+const KEYS_W: f32 = 196.0;
 /// What can be done with the latest shot: (icon, text key).
 const SHOT_ACTS: [(Act, char, &str); 5] = [
     (Act::OpenShot, '\u{E8A7}', "perch.pages.shot.open"),
@@ -129,7 +142,7 @@ const SHOT_ACTS: [(Act, char, &str); 5] = [
 /// Screenshot page: buttons on the left, latest shot on the right.
 fn shoot_button(i: usize, n: usize) -> Rect {
     let h = (BOARD.h - 8.0 * (n as f32 - 1.0)) / n as f32;
-    Rect::new(LEFT, BOARD.y + i as f32 * (h + 8.0), 176.0, h)
+    Rect::new(LEFT, BOARD.y + i as f32 * (h + 8.0), KEYS_W, h)
 }
 
 fn shot_button(i: usize) -> Rect {
@@ -150,7 +163,7 @@ struct Button {
 fn area_key(s: &Scene) -> &'static str {
     match s.shot_key {
         _ if options::on(Opt::ShotKeys) => "Print Screen",
-        true => "Ctrl + Print Screen",
+        true => "Ctrl+Print Screen",
         false => "",
     }
 }
@@ -161,7 +174,7 @@ fn shoots(s: &Scene) -> Vec<Button> {
     let rows = if n > 1 { 4 } else { 3 };
     let button = |at, icon, name: &str, note, act| Button { at, icon, name: name.into(), note, act };
     let mut all = vec![button(shoot_button(0, rows), '\u{E7A8}', i18n::t("perch.pages.shot.area_or_window"), area_key(s), Act::Shoot(What::Area))];
-    let key = if s.color_key { "Ctrl + Shift + Print Screen" } else { "" };
+    let key = if s.color_key { "Ctrl+Shift+Print Screen" } else { "" };
     all.push(button(shoot_button(rows - 1, rows), '\u{EF3C}', i18n::t("perch.pages.shot.pick_colour"), key, Act::PickColor));
     let row = shoot_button(1, rows);
     if n < 2 {
@@ -191,10 +204,10 @@ fn shot_page(g: &mut Gfx, s: &Scene) {
         }
         if !note.is_empty() {
             let mid = r.y + r.h / 2.0;
-            g.text(&name, Rect::new(line.x, mid - 17.0, line.w, 18.0), SMALL.align(side), t.ink);
-            g.text(note, Rect::new(line.x, mid + 1.0, line.w, 15.0), Font::new(100, 400).align(side), t.dim);
+            g.text(&name, Rect::new(line.x, mid - 17.0, line.w, 18.0), NAME.align(side), t.ink);
+            g.text(note, Rect::new(line.x, mid + 1.0, line.w, 16.0), SMALL.align(side), t.dim);
         } else {
-            g.text(&name, line, SMALL.align(side), t.ink);
+            g.text(&name, line, NAME.align(side), t.ink);
         }
     }
     card(g, t, SHOT, R_LARGE);
@@ -215,6 +228,6 @@ fn shot_page(g: &mut Gfx, s: &Scene) {
         g.fill(r, R_MEDIUM, t.veil.a(0.08));
         plate::hover(g, t, r, R_MEDIUM, s.hover == Some(act));
         g.icon(icon, Rect::new(r.x, r.y + 5.0, r.w, 18.0), 130, t.ink);
-        g.text(i18n::t(name), Rect::new(r.x, r.y + 23.0, r.w, 15.0), Font::new(100, 400).align(Align::Center), t.ink);
+        g.text(i18n::t(name), Rect::new(r.x, r.y + 23.0, r.w, 16.0), SMALL.align(Align::Center), t.ink);
     }
 }

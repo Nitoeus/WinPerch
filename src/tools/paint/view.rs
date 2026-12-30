@@ -306,7 +306,8 @@ pub fn draw(g: &mut Gfx, t: &Theme, s: &Scene) {
         && let Some((name, keys)) = name(*p)
     {
         let text = if *p == Part::Fit { format!("{name} · {} × {}", s.sheet.w, s.sheet.h) } else if keys.is_empty() { name.into() } else { format!("{name} · {keys}") };
-        let at = if matches!(p, Part::Tool(_)) { (r.x + r.w + 12.0 + g.width(&text, SMALL) / 2.0 + 10.0, r.y + 4.0) } else { (r.x + r.w / 2.0, r.y + r.h + 5.0) };
+        // Never over the colours: those of the title bar stand below them too.
+        let at = if matches!(p, Part::Tool(_)) { (r.x + r.w + 12.0 + g.width(&text, SMALL) / 2.0 + 10.0, r.y + 4.0) } else { (r.x + r.w / 2.0, table.y + 4.0) };
         pill(g, t, &text, at, Rect::new(4.0, 0.0, s.size.0 - 8.0, s.size.1), SMALL);
     }
     if s.asks {
@@ -357,8 +358,7 @@ fn button(g: &mut Gfx, t: &Theme, s: &Scene, r: Rect, p: Part) {
     if main {
         g.fill(r, R_MEDIUM, t.accent().a(if over { 1.0 } else { 0.9 }));
     } else if chosen {
-        g.fill(r, R_MEDIUM, t.accent().a(0.22));
-        g.stroke(r, R_MEDIUM, 1.0, t.accent().a(0.55));
+        plate::chosen(g, t, r, R_MEDIUM);
     } else if p == Part::Cancel {
         plate::card(g, t, r, R_MEDIUM);
     }

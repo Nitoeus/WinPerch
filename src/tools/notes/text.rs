@@ -1,8 +1,9 @@
 //! Text files of the user: read and written the way they were found, letters and line ends included.
 
+use super::ends::{self, Ends, Mixed};
 use crate::page::MOST_PLAIN;
 use crate::tools::files::chosen;
-use crate::{i18n, log};
+use crate::{disk, i18n, log};
 use std::io::Write;
 use std::os::windows::fs::MetadataExt;
 use std::path::{Path, PathBuf};
@@ -37,22 +38,6 @@ impl Letters {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Ends {
-    Windows,
-    Unix,
-    OldMac,
-}
-
-impl Ends {
-    fn text(self) -> &'static str {
-        match self {
-            Ends::Windows => "\r\n",
-            Ends::Unix => "\n",
-            Ends::OldMac => "\r",
-        }
-    }
-}
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Way {
@@ -88,7 +73,8 @@ pub fn stamp(path: &Path) -> Option<Stamp> {
     Some((m.file_size(), m.modified().ok()))
 }
 
-pub fn read(path: &Path) -> Result<(String, Way), Trouble> {
+/// The text, how it was written and, if its lines do not all end the same way, the end of each.
+pub fn read(path: &Path) -> Result<(String, Way, Option<Mixed>), Trouble> {
     let unreadable = |e: std::io::Error| {
         log::line(&format!("could not read a text file: {e}"));
         Trouble::Unreadable
@@ -100,7 +86,7 @@ pub fn read(path: &Path) -> Result<(String, Way), Trouble> {
     decode(&std::fs::read(path).map_err(unreadable)?)
 }
 
-fn decode(bytes: &[u8]) -> Result<(String, Way), Trouble> {
+fn decode(bytes: &[u8]) -> Result<(String, Way, Option<Mixed>), Trouble> {
     let wide = |b: &[u8], one: fn([u8; 2]) -> u16| {
         let (all, rest) = b.as_chunks::<2>();
         let units: Vec<u16> = all.iter().map(|c| one(*c)).collect();
@@ -122,18 +108,8 @@ fn decode(bytes: &[u8]) -> Result<(String, Way), Trouble> {
     if text.len() > MOST_PLAIN {
         return Err(Trouble::TooLong);
     }
-    let pairs = text.matches("\r\n").count();
-    let (feeds, returns) = (text.matches('\n').count() - pairs, text.matches('\r').count() - pairs);
-    let ends = if pairs + feeds + returns == 0 {
-        NEW.ends
-    } else if pairs >= feeds.max(returns) {
-        Ends::Windows
-    } else if feeds >= returns {
-        Ends::Unix
-    } else {
-        Ends::OldMac
-    };
-    Ok((text.replace("\r\n", "\n").replace('\r', "\n"), Way { letters, ends }))
+    let (text, ends, mixed) = ends::plain(&text, NEW.ends);
+    Ok((text, Way { letters, ends }, mixed))
 }
 
 fn from_ansi(bytes: &[u8]) -> Option<(String, Letters)> {
@@ -169,8 +145,7 @@ fn to_ansi(text: &str, table: u32) -> Option<Vec<u8>> {
 }
 
 /// The way it was written comes back too: letters the old table lacks turn the file into UTF-8.
-fn encode(text: &str, way: Way) -> (Vec<u8>, Way) {
-    let text = text.replace('\n', way.ends.text());
+fn encode(text: String, way: Way) -> (Vec<u8>, Way) {
     let wide = |mark: [u8; 2], one: fn(u16) -> [u8; 2]| mark.into_iter().chain(text.encode_utf16().flat_map(one)).collect::<Vec<u8>>();
     let bytes = match way.letters {
         Letters::Utf8 => text.into_bytes(),
@@ -185,30 +160,42 @@ fn encode(text: &str, way: Way) -> (Vec<u8>, Way) {
     (bytes, way)
 }
 
-/// Written beside it first, so if something goes wrong the old file stays as it was.
-pub fn write(path: &Path, text: &str, way: Way) -> std::io::Result<Way> {
+/// Written beside it first, so if something goes wrong the old file stays as it was. `mixed`: the ends of its lines.
+pub fn write(path: &Path, text: &str, way: Way, mixed: Option<&Mixed>) -> std::io::Result<(Way, Option<Mixed>)> {
     // Behind a link the file itself is meant.
     let path = std::fs::canonicalize(path).unwrap_or(path.into());
+    let (text, mixed) = ends::with_ends(text, way.ends, mixed);
     let (bytes, way) = encode(text, way);
     let mut half = path.clone().into_os_string();
     half.push(format!(".{}.part", std::process::id()));
     let half = PathBuf::from(half);
-    let done = (|| {
+    let there = path.exists();
+    let filled = (|| {
         let mut f = std::fs::File::options().write(true).create_new(true).open(&half)?;
         f.write_all(&bytes)?;
-        f.sync_all()?;
-        drop(f);
-        if !path.exists() {
+        f.sync_all()
+    })();
+    let done = filled.and_then(|_| {
+        if !there {
             return std::fs::rename(&half, &path);
         }
         // Who may read it and its other properties stay.
         let (to, from) = (HSTRING::from(path.as_path()), HSTRING::from(half.as_path()));
-        unsafe { ReplaceFileW(&to, &from, None, REPLACEFILE_IGNORE_MERGE_ERRORS, None, None) }.map_err(std::io::Error::from)
-    })();
-    if done.is_err() {
+        in_place(&half, &path, || unsafe { ReplaceFileW(&to, &from, None, REPLACEFILE_IGNORE_MERGE_ERRORS, None, None) }.map_err(std::io::Error::from))
+    });
+    // With the old file gone it is the only copy on the disk.
+    if done.is_err() && (path.exists() || !there) {
         let _ = std::fs::remove_file(&half);
     }
-    done.map(|_| way)
+    done.map(|_| (way, mixed))
+}
+
+/// `swap` puts the new file in place of the old one. Windows may take the old one away and then fail to bring the new one.
+fn in_place(half: &Path, path: &Path, swap: impl FnOnce() -> std::io::Result<()>) -> std::io::Result<()> {
+    match swap() {
+        Err(_) if !path.exists() => disk::patiently(|| std::fs::rename(half, path)),
+        done => done,
+    }
 }
 
 fn kinds(d: &IFileDialog) -> windows::core::Result<()> {
@@ -253,14 +240,14 @@ mod tests {
         // "şişe" the old Turkish way.
         let old = [0xFE, b'i', 0xFE, b'e', b'\r', b'\n'];
         for (bytes, ends) in [("İstanbul\r\nşğü\r\n".as_bytes(), Ends::Windows), ("a\nb".as_bytes(), Ends::Unix), (b"a\rb\r", Ends::OldMac), (b"", Ends::Windows), (b"\xEF\xBB\xBFx\ty\n", Ends::Unix), (&utf16, Ends::Windows), (&big, Ends::Unix), (&old, Ends::Windows)] {
-            let (text, way) = decode(bytes).unwrap();
-            assert!(!text.contains('\r') && way.ends == ends, "{text:?} {way:?}");
-            assert_eq!(encode(&text, way), (bytes.to_vec(), way));
+            let (text, way, mixed) = decode(bytes).unwrap();
+            assert!(!text.contains('\r') && way.ends == ends && mixed.is_none(), "{text:?} {way:?}");
+            assert_eq!(encode(ends::with_ends(&text, way.ends, None).0, way), (bytes.to_vec(), way));
         }
         assert_eq!(to_ansi("şişe", 1254).unwrap(), [0xFE, b'i', 0xFE, b'e']);
         // A letter the old table lacks is not lost.
         let way = Way { letters: Letters::Ansi(1254), ends: Ends::Unix };
-        assert_eq!(encode("ş 🍞", way), ("ş 🍞".as_bytes().to_vec(), Way { letters: Letters::Utf8, ..way }));
+        assert_eq!(encode("ş 🍞".into(), way), ("ş 🍞".as_bytes().to_vec(), Way { letters: Letters::Utf8, ..way }));
     }
 
     #[test]
@@ -277,17 +264,48 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("winperch-text-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("liste ğ.txt");
-        write(&path, "bir\niki", NEW).unwrap();
+        write(&path, "bir\niki", NEW, None).unwrap();
         assert_eq!(std::fs::read(&path).unwrap(), b"bir\r\niki");
         let before = stamp(&path);
-        write(&path, "bir", NEW).unwrap();
-        assert!(read(&path) == Ok(("bir".into(), NEW)) && stamp(&path) != before);
+        write(&path, "bir", NEW, None).unwrap();
+        assert!(read(&path) == Ok(("bir".into(), NEW, None)) && stamp(&path) != before);
         // Someone else is holding it.
         let held = { use std::os::windows::fs::OpenOptionsExt; std::fs::File::options().read(true).share_mode(1).open(&path).unwrap() };
-        assert!(write(&path, "yeni", NEW).is_err());
+        assert!(write(&path, "yeni", NEW, None).is_err());
         drop(held);
         assert_eq!((std::fs::read(&path).unwrap().as_slice(), std::fs::read_dir(&dir).unwrap().count()), (&b"bir"[..], 1));
-        assert!(write(&dir.join("yok").join("a.txt"), "x", NEW).is_err());
+        assert!(write(&dir.join("yok").join("a.txt"), "x", NEW, None).is_err());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Windows took the old file away and did not bring the new one.
+    #[test]
+    fn a_file_is_never_lost_between_the_old_and_the_new() {
+        let dir = std::env::temp_dir().join(format!("winperch-between-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (path, half) = (dir.join("a.txt"), dir.join("a.part"));
+        std::fs::write(&path, "old").unwrap();
+        std::fs::write(&half, "new").unwrap();
+        let failed = || Err(std::io::Error::from_raw_os_error(1176));
+        let done = in_place(&half, &path, || std::fs::remove_file(&path).and_then(|_| failed()));
+        assert!(done.is_ok() && std::fs::read(&path).unwrap() == b"new" && !half.exists());
+        // The old one stayed: it was not replaced.
+        std::fs::write(&half, "newer").unwrap();
+        assert!(in_place(&half, &path, failed).is_err() && std::fs::read(&path).unwrap() == b"new");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn lines_that_end_in_different_ways_stay_so() {
+        let dir = std::env::temp_dir().join(format!("winperch-ends-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("a.log");
+        std::fs::write(&path, "bir\r\niki\nüç\r\n").unwrap();
+        let (text, way, mixed) = read(&path).unwrap();
+        let (way, mixed) = write(&path, &text.replace("iki", "2"), way, mixed.as_ref()).unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "bir\r\n2\nüç\r\n");
+        write(&path, "bir\n2\n", way, mixed.as_ref()).unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "bir\r\n2\n");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

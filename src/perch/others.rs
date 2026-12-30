@@ -20,6 +20,7 @@ use windows::Win32::UI::WindowsAndMessaging::{GetCursorPos, PostMessageW, WM_CLO
 pub struct Wires {
     pub media: Sender<media::Cmd>,
     pub audio: Sender<audio::Cmd>,
+    /// That of the main screen; the perches of other screens have their own.
     pub bright: Sender<brightness::Cmd>,
     pub radio: Sender<radios::Cmd>,
     pub clip: Sender<clips::Cmd>,
@@ -143,7 +144,7 @@ pub fn left(screen: &str) {
 /// Forwards news from services to the side perches too.
 pub fn share(n: &News) {
     use News::*;
-    if matches!(n, Media(_) | Volume { .. } | Mic(_) | Mixer(_) | Brightness(_) | Radios { .. } | Clip(_) | Kept(_) | Notes(_) | Counts(_) | Stats(_) | Update(_)) {
+    if matches!(n, Media(_) | Volume { .. } | Mic(_) | Mixer(_) | Radios { .. } | Clip(_) | Kept(_) | Notes(_) | Counts(_) | Stats(_) | Update(_)) {
         for o in hub().seats.iter().filter_map(|s| s.out.as_ref()) {
             o.send(n.clone());
         }

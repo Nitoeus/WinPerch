@@ -1,11 +1,13 @@
 //! File converter: writes the new file next to the original and does not touch the original. Uses Windows'
 //! own codecs, and the installed Office for documents; nothing goes to the internet.
 
+mod pictures;
+
 use crate::{log, office};
 use crate::service::{News, Outbox};
 use crate::i18n;
-use std::fs::{File, OpenOptions};
-use std::io::{self, BufWriter, ErrorKind, Write};
+use std::fs::OpenOptions;
+use std::io::{self, ErrorKind};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -18,12 +20,10 @@ use windows::Media::MediaProperties::{AudioEncodingQuality, MediaEncodingProfile
 use windows::Media::Transcoding::{MediaTranscoder, TranscodeFailureReason};
 use windows::Storage::StorageFile;
 use windows::Storage::Streams::{DataReader, InMemoryRandomAccessStream};
-use windows::Win32::Foundation::{GENERIC_READ, GENERIC_WRITE};
-use windows::Win32::Graphics::Imaging::*;
-use windows::Win32::Storage::FileSystem::{MOVE_FILE_FLAGS, MoveFileExW};
-use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance};
+use windows::Win32::Graphics::Imaging::{CLSID_WICJpegEncoder, CLSID_WICPngEncoder};
+use windows::Win32::Storage::FileSystem::{GetDiskFreeSpaceExW, MOVE_FILE_FLAGS, MoveFileExW};
 use windows::Win32::System::WinRT::{RO_INIT_MULTITHREADED, RoInitialize};
-use windows::core::{GUID, HSTRING, Interface, w};
+use windows::core::{GUID, HSTRING};
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Kind {
@@ -196,7 +196,7 @@ pub enum Job {
 
 #[derive(Clone, PartialEq, Debug, Default)]
 pub struct Outcome {
-    /// Produced files; a folder for a multi-page PDF.
+    /// Produced files; a folder where several pages became pictures.
     pub made: Vec<PathBuf>,
     pub failed: usize,
     /// Reason of the first error.
@@ -209,26 +209,43 @@ pub enum Fail {
     Why(&'static str),
 }
 
+/// What the user can do something about; None for all else.
+fn reason(kind: ErrorKind) -> Option<&'static str> {
+    Some(match kind {
+        ErrorKind::PermissionDenied | ErrorKind::ReadOnlyFilesystem => i18n::t("files.convert.this_folder_cant_be"),
+        ErrorKind::StorageFull | ErrorKind::QuotaExceeded => i18n::t("files.convert.the_disk_is_full"),
+        ErrorKind::NotFound => i18n::t("files.convert.the_file_is_gone"),
+        _ => return None,
+    })
+}
+
 impl From<io::Error> for Fail {
     fn from(e: io::Error) -> Self {
         log::line(&format!("convert: {e}"));
-        Fail::Why(match e.kind() {
-            ErrorKind::PermissionDenied => i18n::t("files.convert.this_folder_cant_be"),
-            ErrorKind::StorageFull => i18n::t("files.convert.the_disk_is_full"),
-            ErrorKind::NotFound => i18n::t("files.convert.the_file_is_gone"),
-            _ => i18n::t("files.convert.the_file_couldnt_be"),
-        })
+        Fail::Why(reason(e.kind()).unwrap_or(i18n::t("files.convert.the_file_couldnt_be")))
     }
 }
 
 impl From<windows::core::Error> for Fail {
     fn from(e: windows::core::Error) -> Self {
         log::line(&format!("convert: {e}"));
-        Fail::Why(i18n::t("files.convert.windows_cant_read_this"))
+        // Trouble with a file keeps its number, wherever in Windows it is told from.
+        let code = e.code().0 as u32;
+        let of_file = matches!(code >> 16, 0x8007 | 0x8003).then(|| io::Error::from_raw_os_error((code & 0xFFFF) as i32));
+        Fail::Why(of_file.and_then(|e| reason(e.kind())).unwrap_or(i18n::t("files.convert.windows_cant_read_this")))
     }
 }
 
 pub type Done<T> = Result<T, Fail>;
+
+/// Codecs and Office only say that it did not work. With next to nothing left on the disk, that is why.
+fn no_room(free: u64, e: Fail) -> Fail {
+    const NOTHING: u64 = 16 << 20;
+    match e {
+        Fail::Why(_) if free < NOTHING => Fail::Why(i18n::t("files.convert.the_disk_is_full")),
+        e => e,
+    }
+}
 
 /// Unfinished file or folder; deleted unless `finish` is called.
 struct Part(PathBuf);
@@ -254,6 +271,15 @@ impl Part {
         Self::begin(dir, stem, ".part", |p| std::fs::create_dir(p))
     }
 
+    /// Why nothing could be written here. To be asked while what was written so far is still there.
+    fn why(&self, e: Fail) -> Fail {
+        let mut free = u64::MAX;
+        if let Err(e) = unsafe { GetDiskFreeSpaceExW(&HSTRING::from(self.0.parent().unwrap_or(&self.0)), Some(&mut free), None, None) } {
+            log::line(&format!("convert: free space not known: {e}"));
+        }
+        no_room(free, e)
+    }
+
     /// Gives the real name; if something exists with that name it is left alone and a number is added.
     fn finish(self, dir: &Path, stem: &str, ending: &str) -> Done<PathBuf> {
         for n in 1..1000 {
@@ -264,11 +290,31 @@ impl Part {
             match unsafe { MoveFileExW(&HSTRING::from(self.0.as_path()), &HSTRING::from(p.as_path()), MOVE_FILE_FLAGS(0)) } {
                 Ok(()) => return Ok(p),
                 Err(_) if p.exists() => {}
-                Err(e) => return Err(io::Error::from(e).into()),
+                Err(e) => return Err(e.into()),
             }
         }
         Err(io::Error::from(ErrorKind::AlreadyExists).into())
     }
+}
+
+/// Writes `n` pages with `write`: a single one becomes a file, several a folder.
+fn spread(n: u32, dir: &Path, stem: &str, to: To, stop: &AtomicBool, progress: &dyn Fn(f32), write: impl Fn(u32, &Path) -> Done<()>) -> Done<PathBuf> {
+    let ending = to.ending();
+    if n == 1 {
+        let part = Part::file(dir, stem, ending)?;
+        write(0, &part.0).map_err(|e| part.why(e))?;
+        return part.finish(dir, stem, &format!(".{ending}"));
+    }
+    let part = Part::folder(dir, stem)?;
+    let digits = n.to_string().len();
+    for i in 0..n {
+        if stop.load(Ordering::Relaxed) {
+            return Err(Fail::Stopped);
+        }
+        write(i, &part.0.join(format!("{stem} {:0digits$}.{ending}", i + 1))).map_err(|e| part.why(e))?;
+        progress((i + 1) as f32 / n as f32);
+    }
+    part.finish(dir, stem, "")
 }
 
 impl Drop for Part {
@@ -374,199 +420,28 @@ fn make(job: &[PathBuf], kind: Kind, to: To, stop: &AtomicBool, progress: &dyn F
     std::fs::metadata(from)?;
     let dir = from.parent().unwrap_or(Path::new("."));
     let stem = from.file_stem().unwrap_or_default().to_string_lossy();
-    let ending = to.ending();
-    if kind == Kind::Pdf {
-        return pages(from, dir, &stem, to, stop, progress);
+    match kind {
+        Kind::Pdf => return pages(from, dir, &stem, to, stop, progress),
+        Kind::Picture if to != To::Pdf => return pictures::convert(from, dir, &stem, to, stop, progress),
+        _ => {}
     }
+    let ending = to.ending();
     let part = Part::file(dir, &stem, ending)?;
     match kind {
         _ if kind.needs_office() => {
             OFFICE.store(true, Ordering::SeqCst);
             let temp = Part::folder(&std::env::temp_dir(), "winperch-document")?;
-            let made = office::make(from, kind, &temp.0, stop);
+            let made = office::make(from, kind, &temp.0, stop).map_err(|e| temp.why(e));
             OFFICE.store(false, Ordering::SeqCst);
             std::fs::copy(made?, &part.0)?;
         }
-        Kind::Picture if to == To::Pdf => album(job, &part.0, stop, progress)?,
-        Kind::Picture => drop(picture(from, &part.0, to)?),
-        _ => media(from, &part.0, to, stop, progress)?,
+        Kind::Picture => pictures::album(job, &part.0, stop, progress)?,
+        _ => media(from, &part.0, to, stop, progress).map_err(|e| part.why(e))?,
     }
     part.finish(dir, &stem, &format!(".{ending}"))
 }
 
-/// Writes the image upright and full size; returns its size.
-fn picture(from: &Path, into: &Path, to: To) -> Done<(u32, u32)> {
-    const ROWS: u32 = 128;
-    // In formats without transparency the background becomes white.
-    let (container, opaque) = match to {
-        To::Png => (GUID_ContainerFormatPng, false),
-        To::Tiff => (GUID_ContainerFormatTiff, false),
-        To::Bmp => (GUID_ContainerFormatBmp, true),
-        _ => (GUID_ContainerFormatJpeg, true),
-    };
-    unsafe {
-        let wic: IWICImagingFactory = CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER)?;
-        let frame = wic.CreateDecoderFromFilename(&HSTRING::from(from), None, GENERIC_READ, WICDecodeMetadataCacheOnDemand)?.GetFrame(0)?;
-        let turn = turned(&frame, &ending_of(from));
-        let mut source: IWICBitmapSource = frame.cast()?;
-        if turn != WICBitmapTransformRotate0 {
-            // The rotator asks for rows in mixed order; the image is loaded into memory first.
-            let whole = wic.CreateBitmapFromSource(&source, WICBitmapCacheOnLoad)?;
-            let rotator = wic.CreateBitmapFlipRotator()?;
-            rotator.Initialize(&whole, turn)?;
-            source = rotator.cast()?;
-        }
-        let pixels = wic.CreateFormatConverter()?;
-        let format = if opaque { GUID_WICPixelFormat32bppPBGRA } else { GUID_WICPixelFormat32bppBGRA };
-        pixels.Initialize(&source, &format, WICBitmapDitherTypeNone, None, 0.0, WICBitmapPaletteTypeCustom)?;
-        let (mut w, mut h) = (0, 0);
-        pixels.GetSize(&mut w, &mut h)?;
-
-        let stream = wic.CreateStream()?;
-        stream.InitializeFromFilename(&HSTRING::from(into), GENERIC_WRITE.0)?;
-        let encoder = wic.CreateEncoder(&container, std::ptr::null())?;
-        encoder.Initialize(&stream, WICBitmapEncoderNoCache)?;
-        let mut page = None;
-        encoder.CreateNewFrame(&mut page, std::ptr::null_mut())?;
-        let page = page.ok_or(io::Error::from(ErrorKind::Other))?;
-        page.Initialize(None)?;
-        page.SetSize(w, h)?;
-        // The colour profile is carried over so the wide colours of phone photos do not fade.
-        if let Some(profile) = profile(&wic, &frame) {
-            let _ = page.SetColorContexts(&[Some(profile)]);
-        }
-        if opaque {
-            let mut format = GUID_WICPixelFormat24bppBGR;
-            page.SetPixelFormat(&mut format)?;
-            let wide = (w * 3).next_multiple_of(4) as usize;
-            let mut rows = vec![0u8; (w * 4 * ROWS.min(h)) as usize];
-            let mut plain = vec![0u8; wide * ROWS.min(h) as usize];
-            for y in (0..h).step_by(ROWS as usize) {
-                let n = ROWS.min(h - y);
-                pixels.CopyPixels(&WICRect { X: 0, Y: y as i32, Width: w as i32, Height: n as i32 }, w * 4, &mut rows)?;
-                for (from, to) in rows.chunks_exact((w * 4) as usize).zip(plain.chunks_exact_mut(wide)).take(n as usize) {
-                    for (p, q) in from.chunks_exact(4).zip(to.chunks_exact_mut(3)) {
-                        let white = 255 - p[3];
-                        (q[0], q[1], q[2]) = (p[0].saturating_add(white), p[1].saturating_add(white), p[2].saturating_add(white));
-                    }
-                }
-                page.WritePixels(n, wide as u32, &plain[..wide * n as usize])?;
-            }
-        } else {
-            let mut format = GUID_WICPixelFormat32bppBGRA;
-            page.SetPixelFormat(&mut format)?;
-            page.WriteSource(&pixels, std::ptr::null())?;
-        }
-        page.Commit()?;
-        encoder.Commit()?;
-        Ok((w, h))
-    }
-}
-
-/// Orientation the photo was taken in. The HEIC decoder rotates the image itself.
-fn turned(frame: &IWICBitmapFrameDecode, ending: &str) -> WICBitmapTransformOptions {
-    if !["jpg", "jpeg", "jfif", "tif", "tiff"].contains(&ending) {
-        return WICBitmapTransformRotate0;
-    }
-    let mut v = Default::default();
-    let read = unsafe { frame.GetMetadataQueryReader().and_then(|r| r.GetMetadataByName(w!("System.Photo.Orientation"), &mut v)) };
-    match read.ok().and_then(|_| u16::try_from(&v).ok()) {
-        Some(2) => WICBitmapTransformFlipHorizontal,
-        Some(3) => WICBitmapTransformRotate180,
-        Some(4) => WICBitmapTransformFlipVertical,
-        Some(5) => WICBitmapTransformOptions(WICBitmapTransformRotate270.0 | WICBitmapTransformFlipHorizontal.0),
-        Some(6) => WICBitmapTransformRotate90,
-        Some(7) => WICBitmapTransformOptions(WICBitmapTransformRotate90.0 | WICBitmapTransformFlipHorizontal.0),
-        Some(8) => WICBitmapTransformRotate270,
-        _ => WICBitmapTransformRotate0,
-    }
-}
-
-/// Embedded colour profile. A print (CMYK) profile is not taken since pixels are converted to RGB.
-fn profile(wic: &IWICImagingFactory, frame: &IWICBitmapFrameDecode) -> Option<IWICColorContext> {
-    unsafe {
-        if frame.GetPixelFormat().ok()? == GUID_WICPixelFormat32bppCMYK {
-            return None;
-        }
-        let mut all = [Some(wic.CreateColorContext().ok()?)];
-        let mut n = 0;
-        frame.GetColorContexts(&mut all, &mut n).ok()?;
-        all[0].take().filter(|_| n > 0)
-    }
-}
-
-/// Gathers images into one PDF: one edge-to-edge JPEG per page.
-fn album(files: &[PathBuf], into: &Path, stop: &AtomicBool, progress: &dyn Fn(f32)) -> Done<()> {
-    static NEXT: AtomicUsize = AtomicUsize::new(0);
-    let temp = Part(std::env::temp_dir().join(format!("winperch-{}-{}.jpg", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed))));
-    let mut pdf = Pdf::begin(BufWriter::new(File::create(into)?), files.len())?;
-    for (i, f) in files.iter().enumerate() {
-        if stop.load(Ordering::Relaxed) {
-            return Err(Fail::Stopped);
-        }
-        let size = picture(f, &temp.0, To::Jpg)?;
-        pdf.page(&std::fs::read(&temp.0)?, size)?;
-        progress((i + 1) as f32 / files.len() as f32);
-    }
-    Ok(pdf.end()?)
-}
-
-struct Pdf<W: Write> {
-    out: W,
-    at: usize,
-    /// Positions of objects in the file: 1 catalogue, 2 page list, then three objects per page.
-    objects: Vec<usize>,
-}
-
-impl<W: Write> Pdf<W> {
-    fn begin(out: W, pages: usize) -> io::Result<Self> {
-        let mut p = Self { out, at: 0, objects: Vec::new() };
-        p.put(b"%PDF-1.4\n%\xE2\xE3\xCF\xD3\n")?;
-        p.object(&[b"<< /Type /Catalog /Pages 2 0 R >>"])?;
-        let kids: String = (0..pages).map(|i| format!("{} 0 R ", 3 + i * 3)).collect();
-        p.object(&[format!("<< /Type /Pages /Count {pages} /Kids [ {kids}] >>").as_bytes()])?;
-        Ok(p)
-    }
-
-    fn put(&mut self, b: &[u8]) -> io::Result<()> {
-        self.at += b.len();
-        self.out.write_all(b)
-    }
-
-    fn object(&mut self, body: &[&[u8]]) -> io::Result<()> {
-        self.objects.push(self.at);
-        self.put(format!("{} 0 obj\n", self.objects.len()).as_bytes())?;
-        for b in body {
-            self.put(b)?;
-        }
-        self.put(b"\nendobj\n")
-    }
-
-    fn page(&mut self, jpeg: &[u8], (w, h): (u32, u32)) -> io::Result<()> {
-        // Long edge A4 sized: can be printed as is.
-        let k = 842.0 / w.max(h).max(1) as f32;
-        let (x, y) = (w as f32 * k, h as f32 * k);
-        let first = self.objects.len() + 1;
-        self.object(&[format!("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {x:.2} {y:.2}] /Contents {} 0 R /Resources << /XObject << /R {} 0 R >> >> >>", first + 1, first + 2).as_bytes()])?;
-        let draw = format!("q {x:.2} 0 0 {y:.2} 0 0 cm /R Do Q");
-        self.object(&[format!("<< /Length {} >>\nstream\n{draw}\nendstream", draw.len()).as_bytes()])?;
-        let head = format!("<< /Type /XObject /Subtype /Image /Width {w} /Height {h} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length {} >>\nstream\n", jpeg.len());
-        self.object(&[head.as_bytes(), jpeg, b"\nendstream"])
-    }
-
-    fn end(mut self) -> io::Result<()> {
-        let (table, n) = (self.at, self.objects.len() + 1);
-        let mut tail = format!("xref\n0 {n}\n0000000000 65535 f \n");
-        for o in &self.objects {
-            tail += &format!("{o:010} 00000 n \n");
-        }
-        tail += &format!("trailer\n<< /Size {n} /Root 1 0 R >>\nstartxref\n{table}\n%%EOF\n");
-        self.put(tail.as_bytes())?;
-        self.out.flush()
-    }
-}
-
-/// Turns every page of the PDF into an image: a single page becomes a file, several a folder.
+/// Turns every page of the PDF into an image.
 fn pages(from: &Path, dir: &Path, stem: &str, to: To, stop: &AtomicBool, progress: &dyn Fn(f32)) -> Done<PathBuf> {
     /// About 200 dpi.
     const SHARP: f32 = 200.0 / 96.0;
@@ -578,7 +453,6 @@ fn pages(from: &Path, dir: &Path, stem: &str, to: To, stop: &AtomicBool, progres
         Err(e) if e.code().0 as u32 == WRONG_PASSWORD => return Err(Fail::Why(i18n::t("files.convert.this_pdf_has_a"))),
         Err(e) => return Err(e.into()),
     };
-    let n = doc.PageCount()?;
     let write = |i: u32, into: &Path| -> Done<()> {
         let page = doc.GetPage(i)?;
         let size = page.Size()?;
@@ -595,22 +469,7 @@ fn pages(from: &Path, dir: &Path, stem: &str, to: To, stop: &AtomicBool, progres
         reader.ReadBytes(&mut bytes)?;
         Ok(std::fs::write(into, bytes)?)
     };
-    let ending = to.ending();
-    if n == 1 {
-        let part = Part::file(dir, stem, ending)?;
-        write(0, &part.0)?;
-        return part.finish(dir, stem, &format!(".{ending}"));
-    }
-    let part = Part::folder(dir, stem)?;
-    let digits = n.to_string().len();
-    for i in 0..n {
-        if stop.load(Ordering::Relaxed) {
-            return Err(Fail::Stopped);
-        }
-        write(i, &part.0.join(format!("{stem} {:0digits$}.{ending}", i + 1)))?;
-        progress((i + 1) as f32 / n as f32);
-    }
-    part.finish(dir, stem, "")
+    spread(doc.PageCount()?, dir, stem, to, stop, progress, write)
 }
 
 /// Size of the 720-line video: aspect kept, small videos not enlarged, even sides.
@@ -693,13 +552,17 @@ fn media(from: &Path, into: &Path, to: To, stop: &AtomicBool, progress: &dyn Fn(
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
+    use windows::Win32::Foundation::GENERIC_READ;
+    use windows::Win32::Graphics::Imaging::*;
+    use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance};
 
-    struct Desk(PathBuf);
+    /// A folder for one test, gone with it.
+    pub struct Desk(pub PathBuf);
 
     impl Desk {
-        fn new(name: &str) -> Self {
+        pub fn new(name: &str) -> Self {
             unsafe {
                 let _ = RoInitialize(RO_INIT_MULTITHREADED);
             }
@@ -709,7 +572,7 @@ mod tests {
             std::fs::create_dir_all(&dir).unwrap();
             Self(dir)
         }
-        fn put(&self, name: &str, bytes: &[u8]) -> PathBuf {
+        pub fn put(&self, name: &str, bytes: &[u8]) -> PathBuf {
             std::fs::write(self.0.join(name), bytes).unwrap();
             self.0.join(name)
         }
@@ -732,11 +595,11 @@ mod tests {
         }
     }
 
-    fn go(paths: &[&Path], to: To) -> Outcome {
+    pub fn go(paths: &[&Path], to: To) -> Outcome {
         run(&pick(paths.iter().map(|p| p.to_path_buf()).collect()).unwrap(), to, &AtomicBool::new(false), &|_| {}).unwrap()
     }
 
-    fn bmp(w: u32, h: u32) -> Vec<u8> {
+    pub fn bmp(w: u32, h: u32) -> Vec<u8> {
         let mut b = b"BM".to_vec();
         for v in [54 + w * h * 4, 0, 54, 40, w, h, 1 | 32 << 16, 0, w * h * 4, 0, 0, 0, 0] {
             b.extend(v.to_le_bytes());
@@ -760,7 +623,7 @@ mod tests {
     }
 
     /// Size and top-left pixel (blue, green, red, alpha).
-    fn look(p: &Path) -> ((u32, u32), [u8; 4]) {
+    pub fn look(p: &Path) -> ((u32, u32), [u8; 4]) {
         unsafe {
             let wic: IWICImagingFactory = CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER).unwrap();
             let f = wic.CreateDecoderFromFilename(&HSTRING::from(p), None, GENERIC_READ, WICDecodeMetadataCacheOnDemand).unwrap().GetFrame(0).unwrap();
@@ -772,6 +635,28 @@ mod tests {
             c.CopyPixels(&WICRect { X: 0, Y: 0, Width: 1, Height: 1 }, 4, &mut px).unwrap();
             ((w, h), px)
         }
+    }
+
+    #[test]
+    fn trouble_with_a_file_is_told_as_it_is() {
+        let why = |code: u32| match Fail::from(windows::core::Error::from_hresult(windows::core::HRESULT(code as i32))) {
+            Fail::Why(w) => w,
+            Fail::Stopped => "",
+        };
+        for (said, codes) in [
+            (i18n::t("files.convert.the_disk_is_full"), &[0x8007_0070, 0x8007_0027, 0x8003_0070][..]),
+            (i18n::t("files.convert.this_folder_cant_be"), &[0x8007_0005, 0x8003_0005, 0x8007_0013]),
+            (i18n::t("files.convert.the_file_is_gone"), &[0x8007_0002, 0x8007_0003]),
+            // A picture in a format it does not know, and one that is damaged.
+            (i18n::t("files.convert.windows_cant_read_this"), &[0x8898_2F50, 0x8898_2F60, 0x8000_4005]),
+        ] {
+            codes.iter().for_each(|c| assert_eq!(why(*c), said, "{c:x}"));
+        }
+        // The codecs for PNG, JPG and TIFF have a number of their own for a full disk, the same as for other trouble.
+        let (told, full) = (|| Fail::Why("codec"), Fail::Why(i18n::t("files.convert.the_disk_is_full")));
+        assert_eq!((no_room(60_000, told()), no_room(1 << 30, told()), no_room(0, Fail::Stopped)), (full, told(), Fail::Stopped));
+        // A disk that says nothing about its space is not full.
+        assert_eq!(Part(PathBuf::from("Q:\\gone\\x")).why(told()), told());
     }
 
     #[test]

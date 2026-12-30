@@ -62,7 +62,7 @@ impl Reader {
                 let _ = RoInitialize(RO_INIT_MULTITHREADED);
             }
             for file in asked {
-                let look = files::read(&file.path).map_or(Look::Failed, |(w, h, px)| Look::Ready(shot::small(w, h, &px, ROOM)));
+                let look = files::read_opaque(&file.path).map_or(Look::Failed, |(w, h, px)| Look::Ready(shot::small(w, h, &px, ROOM)));
                 if done.send((file, look)).is_err() {
                     return;
                 }

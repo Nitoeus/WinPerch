@@ -1,7 +1,7 @@
 //! Notes on disk: one plain text file each in `notes`, so they can be read without WinPerch, and one list with
 //! everything else about them (colour, place on the desktop, when changed or deleted).
 
-use crate::{checks, log, reminders, sys};
+use crate::{checks, disk, log, reminders, sys};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
@@ -31,6 +31,13 @@ pub struct Note {
     /// When the perch reminds of it; kept in a list of its own, see `reminders`.
     pub due: Option<i64>,
     unsaved: bool,
+}
+
+/// What a note loses when it is deleted; given back if that is undone.
+#[derive(Clone, Copy, PartialEq, Debug, Default)]
+pub struct Lost {
+    pub due: Option<i64>,
+    pub desk: Option<Desk>,
 }
 
 impl Note {
@@ -81,16 +88,13 @@ pub fn any_on_desk(dir: &Path) -> bool {
     listed(dir).values().any(|n| n.desk.is_some() && n.deleted.is_none())
 }
 
+/// Empty as long as the list cannot be read.
 fn listed(dir: &Path) -> HashMap<u64, Note> {
-    let text = std::fs::read_to_string(dir.join(LIST)).unwrap_or_default();
-    text.lines().filter_map(Note::from_list).map(|n| (n.id, n)).collect()
+    from_text(&disk::read(&dir.join(LIST)).unwrap_or_default())
 }
 
-/// Written under another name first: if cut short, the old one stays intact.
-fn write(path: &Path, text: &str) -> bool {
-    let half = path.with_extension("tmp");
-    let done = std::fs::write(&half, text).and_then(|_| std::fs::rename(&half, path));
-    done.inspect_err(|e| log::line(&format!("could not save a note: {e}"))).is_ok()
+fn from_text(list: &str) -> HashMap<u64, Note> {
+    list.lines().filter_map(Note::from_list).map(|n| (n.id, n)).collect()
 }
 
 /// Notes in the folder: their id and file.
@@ -99,9 +103,10 @@ fn files(dir: &Path) -> impl Iterator<Item = (u64, PathBuf)> {
     all.filter(|p| p.extension().is_some_and(|e| e == "txt")).filter_map(|p| Some((p.file_stem()?.to_str()?.parse().ok()?, p)))
 }
 
-fn read(id: u64, path: &Path, about: Option<Note>) -> Option<Note> {
-    let text = std::fs::read_to_string(path).inspect_err(|e| log::line(&format!("could not read a note: {e}"))).ok()?;
-    Some(Note { text: text.trim_start_matches('\u{FEFF}').replace("\r\n", "\n"), ..about.unwrap_or(unlisted(id)) })
+/// The text of a note, only if every letter of it can be read.
+fn read(path: &Path) -> Option<String> {
+    let text = disk::patiently(|| std::fs::read_to_string(path)).inspect_err(|e| log::line(&format!("could not read a note: {e}"))).ok()?;
+    Some(text.trim_start_matches('\u{FEFF}').replace("\r\n", "\n"))
 }
 
 /// The time of a note the list does not know is in its name.
@@ -118,13 +123,13 @@ pub fn jot(dir: &Path, text: &str, now: i64) -> bool {
     let taken = |id: &u64| dir.join(format!("{id}.txt")).exists();
     // Away from the ids `Store::add` gives in the same second.
     let id = (now as u64 * 1000 + 500..).find(|id| !taken(id)).unwrap_or(0);
-    write(&dir.join(format!("{id}.txt")), text)
+    disk::write(&dir.join(format!("{id}.txt")), text)
 }
 
 /// First line of a note that is there and not deleted.
 pub fn title(dir: &Path, id: u64) -> Option<String> {
-    let about = listed(dir).remove(&id);
-    let note = read(id, &dir.join(format!("{id}.txt")), about).filter(|n| n.deleted.is_none() && !n.is_empty())?;
+    let about = listed(dir).remove(&id).unwrap_or(unlisted(id));
+    let note = Some(Note { text: read(&dir.join(format!("{id}.txt")))?, ..about }).filter(|n| n.deleted.is_none() && !n.is_empty())?;
     Some(note.title().chars().take(80).collect())
 }
 
@@ -133,7 +138,7 @@ pub fn last(dir: &Path, most: usize) -> Vec<Note> {
     let mut known = listed(dir);
     let mut all: Vec<(Note, PathBuf)> = files(dir).map(|(id, p)| (known.remove(&id).unwrap_or(unlisted(id)), p)).filter(|(n, _)| n.deleted.is_none()).collect();
     all.sort_by_key(|(n, _)| std::cmp::Reverse((n.changed, n.id)));
-    all.into_iter().filter_map(|(n, p)| read(n.id, &p, Some(n))).filter(|n| !n.is_empty()).take(most).collect()
+    all.into_iter().filter_map(|(n, p)| Some(Note { text: read(&p)?, ..n })).filter(|n| !n.is_empty()).take(most).collect()
 }
 
 #[derive(Default)]
@@ -141,6 +146,8 @@ pub struct Store {
     dir: PathBuf,
     /// In no particular order; see `shown`.
     pub notes: Vec<Note>,
+    /// What the list says of notes whose text could not be read: it stays in the list.
+    unread: Vec<Note>,
     list_unsaved: bool,
 }
 
@@ -148,8 +155,14 @@ impl Store {
     pub fn load(dir: &Path, now: i64) -> Self {
         let mut known = listed(dir);
         let mut s = Self { dir: dir.into(), ..Self::default() };
-        // One that cannot be read is left in place.
-        s.notes = files(dir).filter_map(|(id, p)| read(id, &p, known.remove(&id))).collect();
+        for (id, p) in files(dir) {
+            let about = known.remove(&id);
+            match read(&p) {
+                Some(text) => s.notes.push(Note { text, ..about.unwrap_or(unlisted(id)) }),
+                // Left in place.
+                None => s.unread.extend(about),
+            }
+        }
         let old = |n: &Note| n.is_empty() || n.deleted.is_some_and(|d| now - d > KEPT);
         for id in s.notes.iter().filter(|n| old(n)).map(|n| n.id).collect::<Vec<_>>() {
             s.erase(id);
@@ -160,7 +173,7 @@ impl Store {
 
     /// The perch takes the ones off that it has told.
     pub fn read_reminders(&mut self) {
-        let all = reminders::load(&self.dir);
+        let Some(all) = reminders::load(&self.dir) else { return };
         self.notes.iter_mut().for_each(|n| n.due = all.iter().find(|r| r.note == n.id).map(|r| r.due));
     }
 
@@ -173,8 +186,27 @@ impl Store {
 
     /// Takes in notes another process has added to the folder.
     pub fn adopt(&mut self) {
-        let new: Vec<Note> = files(&self.dir).filter(|(id, _)| self.get(*id).is_none()).filter_map(|(id, p)| read(id, &p, None)).collect();
-        self.notes.extend(new);
+        for (id, p) in files(&self.dir).filter(|(id, _)| self.get(*id).is_none()).collect::<Vec<_>>() {
+            if let Some(text) = read(&p) {
+                let known = self.unread.iter().position(|n| n.id == id).map(|i| self.unread.swap_remove(i));
+                self.notes.push(Note { text, ..known.unwrap_or(unlisted(id)) });
+            }
+        }
+    }
+
+    /// The list could not be read before: what was not changed since comes from there.
+    fn take_in(&mut self, mut known: HashMap<u64, Note>) {
+        for n in &mut self.notes {
+            let Some(old) = known.remove(&n.id) else { continue };
+            if n.color == 0 {
+                n.color = old.color;
+            }
+            if !n.unsaved {
+                n.changed = old.changed;
+            }
+            (n.deleted, n.desk) = (n.deleted.or(old.deleted), n.desk.or(old.desk));
+        }
+        self.unread = known.into_values().filter(|n| self.file(n.id).exists()).collect();
     }
 
     pub fn get(&self, id: u64) -> Option<&Note> {
@@ -221,13 +253,18 @@ impl Store {
         self.notes.iter().filter(|n| n.deleted.is_some()).count()
     }
 
-    pub fn delete(&mut self, id: u64) {
+    pub fn delete(&mut self, id: u64) -> Lost {
+        let lost = self.get(id).map_or(Lost::default(), |n| Lost { due: n.due, desk: n.desk });
         self.remind(id, None);
         self.change(id, |n| (n.deleted, n.desk) = (Some(sys::now()), None));
+        lost
     }
 
-    pub fn bring_back(&mut self, id: u64) {
-        self.change(id, |n| n.deleted = None);
+    pub fn bring_back(&mut self, id: u64, lost: Lost) {
+        self.change(id, |n| (n.deleted, n.desk) = (None, lost.desk));
+        if lost.due.is_some() {
+            self.remind(id, lost.due);
+        }
     }
 
     /// The user moved on from this note: it goes if nothing is written on it.
@@ -265,12 +302,15 @@ impl Store {
         let mut done = true;
         for i in (0..self.notes.len()).filter(|i| self.notes[*i].unsaved).collect::<Vec<_>>() {
             let file = self.file(self.notes[i].id);
-            let ok = write(&file, &self.notes[i].text);
+            let ok = disk::write(&file, &self.notes[i].text);
             self.notes[i].unsaved = !ok;
             done &= ok;
         }
-        let list: String = self.notes.iter().map(Note::listed).collect();
-        done &= write(&self.dir.join(LIST), &list);
+        if let Some(list) = disk::missed(&self.dir.join(LIST)) {
+            self.take_in(from_text(&list));
+        }
+        let list: String = self.notes.iter().chain(&self.unread).map(Note::listed).collect();
+        done &= disk::write(&self.dir.join(LIST), &list);
         self.list_unsaved = !done;
         done
     }
@@ -323,8 +363,58 @@ mod tests {
         reminders::put(&dir, a, None);
         back.read_reminders();
         back.delete(b);
-        assert!(back.get(a).unwrap().due.is_none() && back.save() && reminders::load(&dir).is_empty());
+        assert!(back.get(a).unwrap().due.is_none() && back.save() && reminders::load(&dir).unwrap().is_empty());
         assert_eq!((title(&dir, b), title(&dir, 5)), (None, None));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn undoing_a_deletion_gives_everything_back() {
+        let dir = folder("undo");
+        let mut s = Store::load(&dir, 0);
+        let a = s.add();
+        s.write(a, "süt al");
+        let desk = Desk { place: [1, 2, 300, 200], top: true };
+        s.change(a, |n| n.desk = Some(desk));
+        s.remind(a, Some(900));
+        let lost = s.delete(a);
+        assert!(s.save() && reminders::load(&dir).unwrap().is_empty() && s.get(a).unwrap().desk.is_none());
+        s.bring_back(a, lost);
+        let n = s.get(a).unwrap();
+        assert_eq!((n.deleted, n.desk, n.due, reminders::load(&dir).unwrap().len()), (None, Some(desk), Some(900), 1));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Another program holds the list, or a note, for a while and lets nobody read it.
+    #[test]
+    fn what_cannot_be_read_for_a_while_is_kept() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let hold = |p: PathBuf| std::fs::OpenOptions::new().read(true).share_mode(0).open(p).unwrap();
+        let dir = folder("held");
+        let mut s = Store::load(&dir, 0);
+        let (a, b, c) = (s.add(), s.add(), s.add());
+        [a, b, c].iter().for_each(|id| s.write(*id, "x"));
+        s.change(a, |n| n.color = 3);
+        s.change(b, |n| n.color = 2);
+        s.delete(c);
+        assert!(s.save());
+        let now = sys::now();
+        let held = hold(dir.join(format!("{a}.txt")));
+        let mut back = Store::load(&dir, now);
+        back.write(b, "y");
+        assert!(back.get(a).is_none() && back.save());
+        drop(held);
+        back.adopt();
+        assert_eq!((back.get(a).unwrap().color, Store::load(&dir, now).get(a).unwrap().color), (3, 3));
+        let held = hold(dir.join(LIST));
+        let mut back = Store::load(&dir, now);
+        back.write(b, "z");
+        back.change(a, |n| n.color = 5);
+        assert!(!back.save());
+        drop(held);
+        assert!(back.save());
+        let last = Store::load(&dir, now);
+        assert_eq!((last.get(a).unwrap().color, last.get(b).unwrap().color, last.get(b).unwrap().text.as_str(), last.deleted()), (5, 2, "z", 1));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -363,7 +453,7 @@ mod tests {
         assert_eq!((s.shown("", false), s.shown("", true), s.deleted()), (vec![b], vec![a], 1));
         let now = sys::now();
         let mut near = Store::load(&dir, now + KEPT - 60);
-        near.bring_back(a);
+        near.bring_back(a, Lost::default());
         assert_eq!(near.shown("", false).len(), 2);
         assert_eq!(Store::load(&dir, now + KEPT + 60).shown("", true), Vec::<u64>::new());
         assert_eq!(Store::load(&dir, now).shown("", false), vec![b]);

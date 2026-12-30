@@ -1,12 +1,8 @@
-//! Battery: shown only on a computer with a battery, opens quick settings.
+//! Battery: its charge at the end of the button, only on a computer with a battery.
 
-use super::{Facts, Module, quick};
-use crate::gfx::{Font, Gfx, Rect};
+use super::*;
 use crate::i18n;
-use crate::sys;
-use crate::theme::{Theme, percent};
-
-pub const NAME_OF: &str = "battery";
+use crate::theme::percent;
 
 pub struct Battery;
 
@@ -23,31 +19,30 @@ fn glyph(b: sys::Battery) -> char {
     char::from_u32(code).unwrap_or('\u{E850}')
 }
 
+fn charge(b: sys::Battery) -> String {
+    percent(b.percent as f32 / 100.0)
+}
+
 impl Module for Battery {
     fn name(&self) -> &'static str {
-        NAME_OF
+        "battery"
     }
 
     fn width(&self, f: &Facts) -> Option<f32> {
-        f.battery.map(|_| 62.0)
+        f.battery.map(|_| 58.0)
     }
 
     fn button(&self, g: &mut Gfx, t: &Theme, r: Rect, f: &Facts, _: bool) {
         let Some(b) = f.battery else { return };
-        let (level, glyph) = (b.percent as u32, glyph(b));
-        let (text, font) = (percent(level as f32 / 100.0), Font::new(120, 400));
-        let w = g.width(&text, font);
-        let x = r.x + (r.w - 19.0 - w) / 2.0;
-        g.icon(glyph, Rect::new(x, r.y, 16.0, r.h), 160, t.ink);
-        g.text(&text, Rect::new(x + 19.0, r.y, w + 4.0, r.h), font, t.ink);
+        let text = charge(b);
+        let w = g.width(&text, SMALL);
+        let x = r.x + (r.w - 20.0 - w) / 2.0;
+        g.icon(glyph(b), Rect::new(x, r.y, 16.0, r.h), 160, t.ink);
+        g.text(&text, Rect::new(x + 20.0, r.y, w + 4.0, r.h), SMALL, t.ink);
     }
 
-    fn label(&self, _: &Facts) -> String {
-        i18n::t("dock.modules.quick.quick_settings").into()
-    }
-
-    fn click(&self) -> Option<&'static str> {
-        Some(quick::NAME_OF)
+    fn label(&self, f: &Facts, _: f32) -> String {
+        f.battery.map_or_else(String::new, |b| format!("{} {}", i18n::t("perch.pages.controls.battery"), charge(b)))
     }
 }
 

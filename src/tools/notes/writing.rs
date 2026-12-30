@@ -61,6 +61,12 @@ impl Writing {
         tell_others(self.hwnd);
     }
 
+    /// What the window has to tell the user, if something did not work.
+    pub fn trouble(&self) -> Option<&'static str> {
+        let saving = self.failed.then(|| i18n::t("tools.notes.couldnt_save"));
+        saving.or_else(|| self.pen.too_long.then(|| i18n::t("tools.notes.paste_too_long")))
+    }
+
     fn written(&mut self, did: bool) {
         if did {
             with(|s| s.write(self.note, self.page.text()));

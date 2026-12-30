@@ -27,19 +27,26 @@ pub struct Marks {
 pub const COMMA: Marks = Marks { decimal: ',', thousands: '.' };
 pub const POINT: Marks = Marks { decimal: '.', thousands: ',' };
 
-/// None if the text is not a sum or has no result.
+/// For the search: None if the text is not a sum or has no result. A number or a date on its own is looked for, not
+/// worked out.
 pub fn answer(text: &str, marks: Marks) -> Option<Answer> {
-    work_out(text, marks, None)
+    work_out(text, marks, None).filter(|(_, steps)| *steps > 0 && !is_date(bare(text))).map(|(a, _)| a)
 }
 
-/// `answer` for a sum that begins with an earlier result: `first`, before rounding, stands in for its first number.
-pub fn go_on(text: &str, marks: Marks, first: f64) -> Option<Answer> {
-    work_out(text, marks, Some(first))
+/// For the calculator, where a number on its own has a result too. `first`: an earlier result, before rounding, that
+/// stands in for the first number.
+pub fn total(text: &str, marks: Marks, first: Option<f64>) -> Option<Answer> {
+    work_out(text, marks, first).map(|(a, _)| a)
 }
 
-fn work_out(text: &str, marks: Marks, first: Option<f64>) -> Option<Answer> {
-    let text = text.trim().trim_end_matches('=').trim_end();
-    if text.chars().count() > LONGEST || is_date(text) {
+fn bare(text: &str) -> &str {
+    text.trim().trim_end_matches('=').trim_end()
+}
+
+/// Also tells how many operations it took.
+fn work_out(text: &str, marks: Marks, first: Option<f64>) -> Option<(Answer, usize)> {
+    let text = bare(text);
+    if text.chars().count() > LONGEST {
         return None;
     }
     let mut tokens = tokens(text, marks)?;
@@ -49,11 +56,11 @@ fn work_out(text: &str, marks: Marks, first: Option<f64>) -> Option<Answer> {
     }
     let mut p = Parser { tokens: &tokens, at: 0, steps: 0 };
     let value = p.sum()?;
-    if p.at < tokens.len() || p.steps == 0 || !value.is_finite() {
+    if p.at < tokens.len() || !value.is_finite() {
         return None;
     }
     let plain = write(value, marks);
-    Some(Answer { sum, shown: grouped(&plain, marks), plain, value })
+    Some((Answer { sum, shown: grouped(&plain, marks), plain, value }, p.steps))
 }
 
 /// `22/12/2026` and `2026-12-22` are looked for in file names.
@@ -110,6 +117,15 @@ fn powered(n: f64, chars: &[char], end: usize) -> Option<(f64, usize)> {
     Some((format!("{n}e{power}").parse().ok()?, to))
 }
 
+/// A single number, which may be less than zero or have a power of ten: `-1,2E15`.
+pub fn amount(text: &str, marks: Marks) -> Option<f64> {
+    let text = text.trim();
+    let rest = text.strip_prefix(['-', '\u{2212}']).unwrap_or(text);
+    let (digits, power) = rest.split_once(['e', 'E']).unwrap_or((rest, "0"));
+    let v: f64 = format!("{}e{}", number(digits.trim(), marks)?, power.parse::<i32>().ok()?).parse().ok()?;
+    v.is_finite().then_some(if rest.len() < text.len() { -v } else { v })
+}
+
 /// Both `1.250,5` and `1,250.5` are read. Where one mark alone could mean either, the user's own way decides.
 pub fn number(s: &str, marks: Marks) -> Option<f64> {
     let (points, commas) = (s.matches('.').count(), s.matches(',').count());
@@ -123,9 +139,12 @@ pub fn number(s: &str, marks: Marks) -> Option<f64> {
         _ => s.chars().rev().find(|c| !c.is_ascii_digit()),
     };
     let (whole, part) = decimal.map_or((s, ""), |d| s.rsplit_once(d).unwrap_or((s, "")));
-    let apart: Vec<char> = whole.chars().filter(|c| !c.is_ascii_digit()).collect();
-    if let Some(&mark) = apart.first()
-        && (Some(mark) == decimal || !in_groups(whole, mark))
+    if !part.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let groups = |mark: char| matches!(mark, '.' | ',' | '\'' | '\u{2019}') || mark.is_whitespace();
+    if let Some(mark) = whole.chars().find(|c| !c.is_ascii_digit())
+        && (Some(mark) == decimal || !groups(mark) || !in_groups(whole, mark))
     {
         return None;
     }
@@ -172,8 +191,9 @@ impl Parser<'_> {
             // `200+15%` adds 15% of 200.
             let right = if percent { left * right } else { right };
             let sum = if op == '+' { left + right } else { left - right };
-            // What is left of `0.1+0.2-0.3` is only rounding.
-            left = if sum.abs() < 1e-14 * left.abs().max(right.abs()) { 0.0 } else { sum };
+            // What is left of `0.1+0.2-0.3` is only rounding. Whole numbers are not rounded.
+            let rounded = left.fract() != 0.0 || right.fract() != 0.0;
+            left = if rounded && sum.abs() < 1e-14 * left.abs().max(right.abs()) { 0.0 } else { sum };
         }
         Some(left)
     }
@@ -316,6 +336,7 @@ mod tests {
             ("√16", "4"),
             ("√(9+16)*2", "10"),
             ("√9^2", "9"),
+            ("123456789012346-123456789012345", "1"),
             ("1,5E3+1", "1.501"),
             ("2E-2*100", "2"),
         ] {
@@ -350,7 +371,7 @@ mod tests {
 
     #[test]
     fn rounding_leftovers_do_not_show() {
-        for (text, result) in [("0,1+0,2", "0,3"), ("0,1+0,2-0,3", "0"), ("100,1-100", "0,1"), ("1,1*1,1", "1,21"), ("1/3", "0,3333333333"), ("1/3*3", "1"), ("999999999999*9", "8.999.999.999.991")] {
+        for (text, result) in [("0,1+0,2", "0,3"), ("0,1+0,2-0,3", "0"), ("0,1*3*10-3", "0"), ("100,1-100", "0,1"), ("1,1*1,1", "1,21"), ("1/3", "0,3333333333"), ("1/3*3", "1"), ("999999999999*9", "8.999.999.999.991")] {
             assert_eq!(tr(text).as_deref(), Some(result), "{text}");
         }
         assert_eq!(tr("10^20").as_deref(), Some("1E20"));
@@ -373,8 +394,29 @@ mod tests {
     fn going_on_from_a_result_does_not_lose_digits() {
         let third = answer("1/3", COMMA).unwrap();
         let next = format!("{}*3", third.plain);
-        assert_eq!((answer(&next, COMMA).unwrap().shown.as_str(), go_on(&next, COMMA, third.value).unwrap().shown.as_str()), ("0,9999999999", "1"));
-        assert_eq!(go_on(&next, COMMA, third.value).unwrap().sum, "0,3333333333 × 3");
+        assert_eq!((answer(&next, COMMA).unwrap().shown.as_str(), total(&next, COMMA, Some(third.value)).unwrap().shown.as_str()), ("0,9999999999", "1"));
+        assert_eq!(total(&next, COMMA, Some(third.value)).unwrap().sum, "0,3333333333 × 3");
+    }
+
+    #[test]
+    fn a_number_alone_has_a_result_in_the_calculator() {
+        for (text, result) in [("5", "5"), ("-5 =", "-5"), ("50%", "0,5"), ("(1.250)", "1.250"), ("22/12/2026", "0,0009049029")] {
+            assert_eq!(total(text, COMMA, None).map(|a| a.shown).as_deref(), Some(result), "{text}");
+        }
+        for text in ["", "=", "5+", "5/0", "22.12.2026"] {
+            assert_eq!(total(text, COMMA, None), None, "{text}");
+        }
+    }
+
+    #[test]
+    fn single_numbers_are_read_in_every_form() {
+        for (text, v) in [("1.250,5", 1250.5), ("-1,2E15", -1.2e15), ("\u{2212}40", -40.0), ("1,2345e-5", 1.2345e-5), ("2E+3", 2000.0), ("1 250,5", 1250.5), (" 7 ", 7.0)] {
+            assert_eq!(amount(text, COMMA), Some(v), "{text}");
+        }
+        for text in ["", "-", "yazı", "2*3", "1E", "1E999", "1E5E5", "--5", "3 5", "1x250", "2*300", "1/250", "1-250", "1:250"] {
+            assert_eq!(amount(text, COMMA), None, "{text}");
+        }
+        assert_eq!((number("1,2345E-5", COMMA), number("1E500", COMMA)), (None, None));
     }
 
     #[test]

@@ -3,6 +3,7 @@
 **English** · [Türkçe](development.tr.md) · [Back to the README](../README.md)
 
 `cargo test screens -- --ignored` draws every view into `target/screens` without opening a window.
+`WINPERCH_TEST_LANG=en` draws them in English instead of Turkish, `WINPERCH_TEST_ONLY=home,controls` only those whose names begin so.
 
 ## Structure
 
@@ -16,10 +17,10 @@ src/
     shell/     apps, alarms, badges, pins, jump lists, search, units and rates, reminders, taskbar, tray
     files/     clipboard, converter, drop, notes, Office, screenshots, colour picker, text recognition
   dock/        bar, previews, other displays
-    modules/   dock features, one file each
+    modules/   dock features, one file each; quick/ is the quick settings button with its pages
     start/     start menu
   editor/      screenshot editor
-  tools/       WinPerch apps: calculator, paint, notes, pictures, clock
+  tools/       WinPerch apps: calculator, paint, notes, pictures, clock, snip
   perch/       the panel at the top of the screen
     pages/     its pages, one file each
 ```

@@ -5,9 +5,12 @@ use super::*;
 /// Draws choice `i` inside the little screen `r`.
 pub type Sketch = fn(&mut Gfx, &Theme, Rect, usize);
 
+/// Room of the name below the little screen.
+pub const NAME_H: f32 = 19.0;
+
 /// The little screen and its name below. `picked`: chosen, `over`: under the cursor.
 pub fn choice(g: &mut Gfx, t: &Theme, r: Rect, name: &str, (picked, over): (bool, bool), sketch: impl FnOnce(&mut Gfx, Rect)) {
-    let screen = Rect { h: r.h - 17.0, ..r };
+    let screen = Rect { h: r.h - NAME_H, ..r };
     g.fill(screen, R_SMALL, t.veil.a(0.07));
     plate::hover(g, t, screen, R_SMALL, over);
     g.push_clip(screen, R_SMALL);
@@ -16,7 +19,7 @@ pub fn choice(g: &mut Gfx, t: &Theme, r: Rect, name: &str, (picked, over): (bool
     if picked {
         g.stroke(screen.inset(-2.0), R_SMALL + 2.0, 2.0, t.accent());
     }
-    g.text(name, Rect::new(r.x, r.y + r.h - 14.0, r.w, 14.0), TINY.align(Align::Center), if picked { t.ink } else { t.dim });
+    g.text(name, Rect::new(r.x, r.y + r.h - 16.0, r.w, 16.0), TINY.align(Align::Center), if picked { t.ink } else { t.dim });
 }
 
 /// Floating, resting on the edge, or as wide as the screen.

@@ -1,5 +1,71 @@
 # Changelog · Sürüm geçmişi
 
+## WinPerch 1.4.0
+
+### English
+
+- **New look:** what is selected looks the same everywhere, the open page of the Perch shows its name, small print is larger, and cards inside panels no longer have a line around them
+- **One button for quick settings:** the network, sound, microphone and battery signs on the dock open one panel with Wi-Fi, Bluetooth, microphone, dark mode, night light, volume and brightness. Its arrows lead to nearby networks and to the volume of each app
+- **Buttons on the dock:** Settings, Dock chooses whether the virtual desktops and the WinPerch apps are shown. The button of the WinPerch apps is off at first
+- **Perch:** new music and quick settings pages
+- **Start menu:** a calmer layout. All programs is a button at the top right, new programs and recent files stand side by side, and one power button has lock, sleep, restart and shut down
+- **WinPerch Clock:** the time and the next alarm are written above the alarms
+- **Tasks** understand times such as "5:30 pm", "6 pm" and "tomorrow 15.30"
+- **File converter:** every page of a TIFF is converted, into one PDF or into a folder of pictures
+- **Brightness:** the slider sets the display it is on
+- **Ctrl+V** works in the start menu search and in the names of folders and alarms
+
+#### Fixed
+
+- **Your data:** settings, tasks, alarms, reminders, the list of notes and dock pins could be lost when their file could not be read for a moment, or when two parts of WinPerch wrote at the same time
+- **Dock:** clicking an app sometimes did not bring its window to the front, such as when another window came in between, the hand slipped a little or the app showed a splash screen first
+- **Dock:** many classic programs pinned from the start menu got a second icon when they were opened
+- **Dock:** it came over a full-screen video on another display, a panel closed when the pointer left it while a slider was being dragged, and VPN and mobile data were shown as a cable
+- **Perch:** an alarm nobody answered kept the later ones from ringing. Timer, battery and update messages that came while a page was open were never shown, and clicking some messages opened the wrong page
+- **Perch:** one minute less on the timer could add time, and the wheel over notifications and settings changed the volume
+- **Search:** Enter did nothing while the list was being prepared, and Esc closed the start menu together with the search
+- **Screenshots:** clicking a window could take an empty part of the dock instead. A picture that cannot be saved is now at least on the clipboard, and the editor asks before unsaved drawings are lost
+- **WinPerch Paint:** Ctrl+Z while drawing could close the program, a picture pasted onto an opened one replaced it, and Ctrl with + did not zoom on every keyboard
+- **WinPerch Pictures:** transparency and the colours of phone photos are kept, and pictures added to the folder later show up
+- **WinPerch Notes:** letters typed with AltGr ran shortcuts, and a very long line could close the window. A deleted note that is brought back has its reminder and its place on the desktop again
+- **WinPerch Calc:** negative, very small and very large numbers in the converter, and "5 =" or "50% ="
+- **File converter:** a full disk is reported as such, and presentations with a password are refused at once
+- **Touchpads:** one small scroll no longer jumps many steps in the calendar, in lists and when zooming
+- **12-hour clock:** the calendar, tasks, notifications and note reminders follow it too
+- **Updates:** WinPerch apps with unsaved work ask before an update begins, and the update mark is on the docks of the other displays as well
+
+### Türkçe
+
+- **Yeni görünüm:** seçili olan her yerde aynı görünür, Perch'te açık sayfanın adı yazar, küçük yazılar büyüdü, panellerin içindeki kartların çevresinde artık çizgi yok
+- **Hızlı ayarlar tek düğmede:** dock'taki ağ, ses, mikrofon ve pil işaretleri tek paneli açar: Wi-Fi, Bluetooth, mikrofon, koyu tema, gece ışığı, ses ve parlaklık. Oklar yakındaki ağlara ve her uygulamanın kendi sesine götürür
+- **Dock düğmeleri:** sanal masaüstleri ve WinPerch uygulamaları düğmelerinin görünüp görünmeyeceği Ayarlar, Dock bölümünden seçilir. WinPerch uygulamaları düğmesi kapalı gelir
+- **Perch:** müzik ve hızlı ayarlar sayfaları yenilendi
+- **Başlat menüsü:** daha sade. Tüm programlar sağ üstte bir düğme, yeni programlarla son dosyalar yan yana, tek güç düğmesinde kilitle, uyku, yeniden başlat ve kapat var
+- **WinPerch Saat:** alarmların üstünde saat ve sıradaki alarm yazar
+- **Yapılacaklar** "yarın 15.30", "5:30 pm" ve "6 pm" gibi saatleri anlar
+- **Dosya dönüştürücü:** TIFF dosyasının bütün sayfaları çevrilir; tek PDF'e ya da bir klasör dolusu resme
+- **Parlaklık:** kaydırıcı, üstünde durduğu ekranı ayarlar
+- **Ctrl+V** başlat menüsünün aramasında, klasör ve alarm adlarında da çalışır
+
+#### Düzeltilenler
+
+- **Verileriniz:** ayarlar, yapılacaklar, alarmlar, hatırlatmalar, not listesi ve dock'a sabitlenenler, dosyaları o an okunamazsa ya da WinPerch'ün iki parçası aynı anda yazarsa silinebiliyordu
+- **Dock:** bir uygulamaya tıklayınca penceresi bazen öne gelmiyordu; örneğin araya başka bir pencere girdiğinde, el biraz kaydığında ya da uygulama önce açılış ekranı gösterdiğinde
+- **Dock:** başlat menüsünden sabitlenen birçok klasik program açılınca ikinci bir simge çıkıyordu
+- **Dock:** öteki ekrandaki tam ekran videonun üstüne çıkıyordu, kaydırıcı sürüklenirken imleç dışarı taşınca panel kapanıyordu, VPN ve mobil veri kablolu görünüyordu
+- **Perch:** cevaplanmayan bir alarm sonrakileri susturuyordu. Bir sayfa açıkken gelen zamanlayıcı, pil ve güncelleme haberleri hiç gösterilmiyordu, bazı balonlara tıklayınca yanlış sayfa açılıyordu
+- **Perch:** zamanlayıcıda bir dakika azaltmak süreyi uzatabiliyordu, bildirimlerin ve ayarların üstünde tekerlek sesi değiştiriyordu
+- **Arama:** liste hazırlanırken Enter bir şey yapmıyordu, Esc aramayla birlikte başlat menüsünü de kapatıyordu
+- **Ekran görüntüsü:** pencereye tıklayınca onun yerine dock'un boş alanı alınabiliyordu. Kaydedilemeyen görüntü artık en azından panoda, düzenleyici de kaydedilmemiş çizimleri kapatmadan önce sorar
+- **WinPerch Paint:** çizerken Ctrl+Z programı kapatabiliyordu, açılan resmin üstüne yapıştırılan resim onun yerine geçiyordu, Ctrl ile + her klavyede yakınlaştırmıyordu
+- **WinPerch Resim:** saydamlık ve telefon fotoğraflarının renkleri korunur, klasöre sonradan eklenen resimler de görünür
+- **WinPerch Notlar:** AltGr ile yazılan harfler kısayolları çalıştırıyordu, çok uzun bir satır pencereyi kapatabiliyordu. Geri alınan not, hatırlatmasını ve masaüstündeki yerini de geri alır
+- **WinPerch Hesap:** çeviricide eksi, çok küçük ve çok büyük sayılar; "5 =" ve "50% ="
+- **Dosya dönüştürücü:** disk doluysa öyle yazar, parolalı sunumlar baştan reddedilir
+- **Dokunmatik yüzey:** küçük bir kaydırma takvimde, listelerde ve yakınlaştırırken artık onlarca adım atlamaz
+- **12 saat biçimi:** takvim, yapılacaklar, bildirimler ve not hatırlatmaları da buna uyar
+- **Güncelleme:** kaydedilmemiş işi olan WinPerch uygulamaları güncelleme başlamadan önce sorar, güncelleme işareti öteki ekranların dock'unda da çıkar
+
 ## WinPerch 1.3.2
 
 ### English

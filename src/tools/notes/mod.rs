@@ -3,6 +3,7 @@
 
 mod bell;
 mod board;
+mod ends;
 mod paper;
 mod pen;
 mod sticky;

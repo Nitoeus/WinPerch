@@ -197,8 +197,7 @@ fn button(g: &mut Gfx, t: &Theme, s: &Scene, r: Rect, p: Part) {
     if main {
         g.fill(r, R_MEDIUM, t.accent().a(if over { 1.0 } else { 0.9 }));
     } else if p == Part::Crop && s.cropping {
-        g.fill(r, R_MEDIUM, t.accent().a(0.22));
-        g.stroke(r, R_MEDIUM, 1.0, t.accent().a(0.55));
+        plate::chosen(g, t, r, R_MEDIUM);
     } else if p == Part::Cancel {
         plate::card(g, t, r, R_MEDIUM);
     }

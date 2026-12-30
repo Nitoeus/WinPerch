@@ -1,4 +1,4 @@
-//! Pieces several tools draw the same way: small notes, the question before unsaved work is lost, the outline of a cut.
+//! Pieces several tools draw the same way: tabs, small notes, the question before unsaved work is lost, the outline of a cut.
 
 use super::frame::BAR;
 use crate::gfx::{Align, Color, Font, Gfx, Rect};
@@ -8,6 +8,22 @@ use crate::plate;
 use crate::theme::Theme;
 
 pub const LABEL: Font = Font::new(120, 500);
+
+/// The pages of a window, side by side on one ground: their places and names. `over`: the one under the mouse.
+pub fn tabs(g: &mut Gfx, t: &Theme, all: &[(Rect, &str)], open: usize, over: Option<usize>) {
+    if let (Some((a, _)), Some((b, _))) = (all.first(), all.last()) {
+        g.fill(Rect { w: b.x + b.w - a.x, ..*a }, R_MEDIUM, t.veil.a(0.06));
+    }
+    for (i, (r, name)) in all.iter().enumerate() {
+        let r = r.inset(3.0);
+        if i == open {
+            plate::chosen(g, t, r, R_SMALL);
+        } else {
+            plate::hover(g, t, r, R_SMALL, over == Some(i));
+        }
+        g.text(name, r, LABEL.align(Align::Center), if i == open { t.ink } else { t.dim });
+    }
+}
 
 /// Short text on a small plate, kept inside `room`.
 pub fn pill(g: &mut Gfx, t: &Theme, text: &str, (middle, y): (f32, f32), room: Rect, font: Font) {

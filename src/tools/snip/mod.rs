@@ -10,7 +10,7 @@ use crate::own::Own;
 use crate::service::{News, Outbox, WM_NEWS};
 use crate::shot::{self, What};
 use crate::window::{self, Program, WM_PICTURES};
-use crate::{clips, editor, focus, i18n, log, ocr, perch, picker, sides, sys};
+use crate::{clips, editor, focus, i18n, keys, log, ocr, perch, picker, sides, sys};
 use recent::{File, Look, Reader, WM_LOOK};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, channel};
@@ -166,8 +166,11 @@ impl Snip {
             News::Shot(Ok(Some(s))) => {
                 self.refresh();
                 self.picked = self.all.iter().position(|(f, _)| f.path == s.path).unwrap_or(0);
+                if !s.copied {
+                    self.say(i18n::t("perch.news.saved_not_copied"));
+                }
             }
-            News::Color(Ok(Some(c))) => self.say(&i18n::tf("perch.news.colour_copied", &[("colour", &picker::code(c))])),
+            News::Color(Ok(Some(c))) => self.say(&c.words()),
             News::Shot(Err(())) | News::Color(Err(())) => self.say(i18n::t("perch.news.couldnt_take_the_picture")),
             News::Say { title, .. } => self.say(&title),
             _ => {}
@@ -175,7 +178,7 @@ impl Snip {
     }
 
     fn copy(&mut self, path: &Path) {
-        let done = files::read(path).map(|(w, h, px)| clips::give(self.out.hwnd, &[clips::picture(w, h, &px)]));
+        let done = files::read_opaque(path).map(|(w, h, px)| clips::give(self.out.hwnd, &[clips::picture(w, h, &px)]));
         if let Err(e) = &done {
             log::line(&format!("the screenshot could not be copied: {e}"));
         }
@@ -203,7 +206,7 @@ impl Snip {
     }
 
     fn key(&mut self, key: VIRTUAL_KEY) {
-        let ctrl = unsafe { GetKeyState(VK_CONTROL.0 as i32) } < 0;
+        let ctrl = keys::ctrl();
         match key {
             VK_ESCAPE if self.count.is_some() => self.press(Part::Cancel),
             VK_ESCAPE => self.frame.close(),
@@ -359,7 +362,7 @@ mod tests {
             let dir = std::env::temp_dir().join(format!("winperch-snip-{}", std::process::id()));
             std::fs::create_dir_all(&dir).unwrap();
             let write = |n: &str| {
-                files::write(&dir.join(n), 90, 50, &[120; 90 * 50 * 4]).unwrap();
+                files::write(&dir.join(n), 90, 50, &[120, 120, 120, 255].repeat(90 * 50)).unwrap();
                 std::thread::sleep(std::time::Duration::from_millis(30));
             };
             (1..=7).for_each(|i| write(&format!("{i}.png")));
@@ -400,8 +403,10 @@ mod tests {
             // What a finished picture brings.
             write("10.png");
             s.busy = true;
-            s.on_news(News::Shot(Ok(Some(shot::Shot { path: dir.join("10.png"), look: crate::image::Pixels::new(1, 1, vec![0; 4]) }))));
-            assert!(!s.busy && s.chosen() == Some(&dir.join("10.png")));
+            s.on_news(News::Shot(Ok(Some(shot::Shot { path: dir.join("10.png"), look: crate::image::Pixels::new(1, 1, vec![0; 4]), copied: false }))));
+            assert!(!s.busy && s.chosen() == Some(&dir.join("10.png")) && s.note.as_deref() == Some(i18n::t("perch.news.saved_not_copied")));
+            s.on_news(News::Color(Ok(Some(picker::Picked { color: 0xC8070A, copied: false }))));
+            assert!(s.note.as_ref().is_some_and(|n| n.starts_with("#C8070A") && !n.contains("kopyalandı") && !n.contains("copied")));
             wait(&mut s);
             drop(s);
             std::fs::remove_dir_all(&dir).unwrap();

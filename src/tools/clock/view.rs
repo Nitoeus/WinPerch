@@ -6,25 +6,31 @@ use crate::alarms::Alarm;
 use crate::gfx::{Align, Font, Gfx, Rect};
 use crate::i18n;
 use crate::input::Input;
-use crate::measure::{BODY, R_LARGE, R_MEDIUM, SMALL, STRONG, TYPED};
+use crate::measure::{BODY, NAME, R_LARGE, R_MEDIUM, SMALL, STRONG, TYPED};
 use crate::plate;
 use crate::sys;
 use crate::theme::Theme;
 use crate::tools::frame::BAR;
-use crate::tools::parts::LABEL;
+use crate::tools::parts::{self, LABEL};
 
 pub const SIZE: (f32, f32) = (380.0, 580.0);
 const PAD: f32 = 14.0;
 const WIDE: f32 = SIZE.0 - 2.0 * PAD;
 /// Where the pages start.
 const TOP: f32 = BAR + 50.0;
-const ROW: f32 = 66.0;
+/// Room of the large digits every page begins with.
+const HEAD: f32 = 68.0;
+/// Where the lists start, below the time and two lines about it.
+const LIST: f32 = TOP + HEAD + 46.0;
+const LAPS_TOP: f32 = TOP + HEAD + 16.0;
+const ROW: f32 = 62.0;
 const SLIM: f32 = 40.0;
 const LAP: f32 = 30.0;
+const CLOCK: Font = Font::new(560, 600);
 const DIGITS: Font = Font::new(260, 600);
-pub const ROWS: usize = 6;
+pub const ROWS: usize = 5;
 pub const SLIM_ROWS: usize = 9;
-pub const LAPS: usize = 7;
+pub const LAPS: usize = 11;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Tab {
@@ -88,8 +94,8 @@ pub struct Scene<'a> {
     pub search: Option<(&'a Input, &'a [usize])>,
     pub top: usize,
     pub hover: Option<Part>,
-    /// Line at the bottom of the alarms.
-    pub foot: &'a str,
+    /// When the next alarm rings.
+    pub next: &'a str,
 }
 
 fn tab(i: usize) -> Rect {
@@ -98,7 +104,7 @@ fn tab(i: usize) -> Rect {
 }
 
 fn row(i: usize) -> Rect {
-    Rect::new(PAD, TOP + i as f32 * ROW, WIDE, ROW - 8.0)
+    Rect::new(PAD, LIST + i as f32 * ROW, WIDE, ROW - 8.0)
 }
 
 fn slim(i: usize) -> Rect {
@@ -215,22 +221,10 @@ pub fn draw(g: &mut Gfx, t: &Theme, s: &Scene) {
     } else if let Some((typed, found)) = s.search {
         search(g, t, s, typed, found);
     } else {
-        let ground = Rect::new(PAD, BAR + 4.0, WIDE, 34.0);
-        g.fill(ground, R_MEDIUM, t.veil.a(0.07));
-        for (i, p) in TABS.iter().enumerate() {
-            let r = tab(i);
-            let name = match p {
-                Tab::Alarms => i18n::t("tools.clock.alarms"),
-                Tab::Watch => i18n::t("tools.clock.stopwatch"),
-                Tab::World => i18n::t("tools.clock.world"),
-            };
-            if *p == s.tab {
-                plate::filled(g, t, r, R_MEDIUM, Some(t.accent()));
-            } else if s.hover == Some(Part::Tab(*p)) {
-                g.fill(r, R_MEDIUM, t.hover());
-            }
-            g.text(name, r, LABEL.align(Align::Center), if *p == s.tab { t.surface } else { t.ink });
-        }
+        let names = [i18n::t("tools.clock.alarms"), i18n::t("tools.clock.stopwatch"), i18n::t("tools.clock.world")];
+        let place = |wanted: Tab| TABS.iter().position(|p| *p == wanted);
+        let over = if let Some(Part::Tab(p)) = s.hover { place(p) } else { None };
+        parts::tabs(g, t, &[0, 1, 2].map(|i| (tab(i), names[i])), place(s.tab).unwrap_or(0), over);
         match s.tab {
             Tab::Alarms => alarms(g, t, s),
             Tab::Watch => stopwatch(g, t, s),
@@ -256,16 +250,34 @@ fn button(g: &mut Gfx, t: &Theme, s: &Scene, r: Rect, p: Part, text: &str, kind:
     g.text(text, r, LABEL.align(Align::Center), if main { t.surface } else if live { t.ink } else { t.dim.a(0.5) });
 }
 
+/// The time here, what day it is, and one line more.
+fn today(g: &mut Gfx, t: &Theme, more: &str) {
+    let line = |y: f32, h: f32| Rect::new(PAD, TOP + y, WIDE, h);
+    g.text(&sys::clock(), line(0.0, HEAD), CLOCK.align(Align::Center), t.ink);
+    g.text(&sys::day(), line(HEAD - 2.0, 20.0), NAME.align(Align::Center), t.dim);
+    g.text(more, line(HEAD + 18.0, 20.0), SMALL.align(Align::Center), t.accent());
+}
+
+/// Beside a list that goes on beyond its place `r`: which of its rows are in view.
+fn position(g: &Gfx, t: &Theme, r: Rect, top: usize, seen: usize, all: usize) {
+    if all > seen {
+        let one = r.h / all as f32;
+        g.fill(Rect::new(r.x + r.w + 5.0, r.y + top as f32 * one, 3.0, seen as f32 * one), 1.5, t.veil.a(0.25));
+    }
+}
+
 fn empty(g: &mut Gfx, t: &Theme, icon: char, text: &str) {
-    let y = TOP + 130.0;
+    let y = (LIST + bottom().y - 78.0) / 2.0;
     g.icon(icon, Rect::new(PAD, y, WIDE, 44.0), 340, t.dim);
     g.text(text, Rect::new(PAD, y + 54.0, WIDE, 24.0), BODY.align(Align::Center), t.dim);
 }
 
 fn alarms(g: &mut Gfx, t: &Theme, s: &Scene) {
+    today(g, t, s.next);
     if s.alarms.is_empty() {
-        empty(g, t, '\u{E823}', i18n::t("tools.clock.no_alarms"));
+        empty(g, t, '\u{EA8F}', i18n::t("tools.clock.no_alarms"));
     }
+    position(g, t, Rect { h: ROWS as f32 * ROW - 8.0, ..row(0) }, s.top, ROWS, s.alarms.len());
     for (i, a) in s.alarms.iter().enumerate().skip(s.top).take(ROWS) {
         let r = row(i - s.top);
         plate::card(g, t, r, R_LARGE);
@@ -281,17 +293,13 @@ fn alarms(g: &mut Gfx, t: &Theme, s: &Scene) {
         if a.name.is_empty() {
             g.text(&days, Rect::new(x, r.y, right - x, r.h), SMALL, t.dim);
         } else {
-            g.text(&a.name, Rect::new(x, r.y + 9.0, right - x, 20.0), STRONG, ink);
-            g.text(&days, Rect::new(x, r.y + 30.0, right - x, 18.0), SMALL, t.dim);
+            g.text(&a.name, Rect::new(x, r.y + 8.0, right - x, 20.0), STRONG, ink);
+            g.text(&days, Rect::new(x, r.y + 28.0, right - x, 18.0), SMALL, t.dim);
         }
         let k = switch(r);
-        g.fill(k, 12.0, if a.on { t.accent() } else { t.veil.a(0.18) });
-        let knob = Rect::new(if a.on { k.x + k.w - 21.0 } else { k.x + 3.0 }, k.y + 3.0, 18.0, 18.0);
-        g.fill(knob, 9.0, if a.on { t.surface } else { t.dim });
+        plate::switch(g, t, Rect::new(k.x + 8.0, k.y + 2.0, 36.0, 20.0), a.on, s.hover == Some(Part::Switch(i)));
     }
-    let b = bottom();
-    g.text(s.foot, Rect::new(b.x, b.y - 32.0, b.w, 24.0), SMALL.align(Align::Center), t.dim);
-    button(g, t, s, b, Part::Add, i18n::t("tools.clock.add_alarm"), Kind::Main);
+    button(g, t, s, bottom(), Part::Add, i18n::t("tools.clock.add_alarm"), Kind::Main);
 }
 
 fn edit(g: &mut Gfx, t: &Theme, s: &Scene, e: &Edit) {
@@ -316,11 +324,9 @@ fn edit(g: &mut Gfx, t: &Theme, s: &Scene, e: &Edit) {
     g.text(":", Rect::new(SIZE.0 / 2.0 - 16.0, digits(Field::Hour).y - 4.0, 32.0, 74.0), big, t.ink);
     for (r, d) in week() {
         let on = e.days >> d & 1 == 1;
-        plate::filled(g, t, r, R_MEDIUM, on.then(|| t.accent()));
-        if s.hover == Some(Part::Day(d)) {
-            g.fill(r, R_MEDIUM, t.hover());
-        }
-        g.text(sys::weekday_name(d), r, SMALL.align(Align::Center), if on { t.surface } else { t.ink });
+        plate::filled(g, t, r, R_MEDIUM, on.then(|| plate::tint(t)));
+        plate::hover(g, t, r, R_MEDIUM, s.hover == Some(Part::Day(d)));
+        g.text(sys::weekday_name(d), r, LABEL.align(Align::Center), if on { t.ink } else { t.dim });
     }
     g.text(&days_text(e.days), Rect::new(PAD, TOP + 230.0, WIDE, 26.0), SMALL.align(Align::Center), t.dim);
     let r = name_line();
@@ -341,32 +347,33 @@ fn typing(g: &mut Gfx, t: &Theme, r: Rect, text: &Input, hint: &str, here: bool)
     if here {
         g.stroke(r, R_MEDIUM, 1.5, t.accent());
     }
-    if text.is_empty() {
-        g.text(hint, inside(r), TYPED, t.dim);
-    }
+    text.hint(g, hint, inside(r), TYPED, t.dim);
     text.draw(g, inside(r), TYPED, t.ink, here.then(|| t.accent()));
 }
 
 fn stopwatch(g: &mut Gfx, t: &Theme, s: &Scene) {
     let (w, total) = (s.watch, s.watch.total(s.now));
-    let font = Font::new(if total >= 3_600_000 { 460 } else { 560 }, 600);
+    let font = if total >= 3_600_000 { Font::new(460, 600) } else { CLOCK };
     let text = watch::text(total);
     let digit = g.width("0", font);
     let mark = g.width(":", font);
     let cell = |c: char| if c.is_ascii_digit() { digit } else { mark };
     let mut x = PAD + (WIDE - text.chars().map(cell).sum::<f32>()) / 2.0;
+    // Alone it stands in the middle of the page, above laps where the time is on the others.
+    let y = if w.laps.is_empty() { (TOP + bottom().y - HEAD) / 2.0 } else { TOP };
     // Each digit in a place of its own: they must not sway while they change.
     for c in text.chars() {
         let w = cell(c);
-        g.text(c.encode_utf8(&mut [0; 4]), Rect::new(x - 4.0, TOP + 16.0, w + 8.0, 84.0), font.align(Align::Center), t.ink);
+        g.text(c.encode_utf8(&mut [0; 4]), Rect::new(x - 4.0, y, w + 8.0, HEAD), font.align(Align::Center), t.ink);
         x += w;
     }
+    position(g, t, Rect::new(PAD, LAPS_TOP, WIDE, LAPS as f32 * LAP), s.top, LAPS, w.laps.len());
     let shown = w.laps.len().min(LAPS + s.top) - s.top.min(w.laps.len());
     let fastest = (w.laps.len() > 2).then(|| (0..w.laps.len()).min_by_key(|i| w.length(*i))).flatten();
     for n in 0..shown {
         // The last lap comes first.
         let i = w.laps.len() - 1 - s.top - n;
-        let r = Rect::new(PAD + 10.0, TOP + 128.0 + n as f32 * LAP, WIDE - 20.0, LAP);
+        let r = Rect::new(PAD + 10.0, LAPS_TOP + n as f32 * LAP, WIDE - 20.0, LAP);
         let ink = if fastest == Some(i) { t.accent() } else { t.ink };
         g.text(&i18n::tf("tools.clock.lap_n", &[("n", &(i + 1))]), r, SMALL, t.dim);
         g.text(&watch::text(w.length(i)), r, STRONG.align(Align::Center), ink);
@@ -379,9 +386,11 @@ fn stopwatch(g: &mut Gfx, t: &Theme, s: &Scene) {
 }
 
 fn world(g: &mut Gfx, t: &Theme, s: &Scene) {
+    today(g, t, "");
     if s.world.is_empty() {
         empty(g, t, '\u{E774}', i18n::t("tools.clock.no_cities"));
     }
+    position(g, t, Rect { h: ROWS as f32 * ROW - 8.0, ..row(0) }, s.top, ROWS, s.world.len());
     for (i, city) in s.world.iter().enumerate().skip(s.top).take(ROWS) {
         let r = row(i - s.top);
         plate::card(g, t, r, R_LARGE);
@@ -391,9 +400,9 @@ fn world(g: &mut Gfx, t: &Theme, s: &Scene) {
         let w = g.width(&time, DIGITS) + 4.0;
         g.text(&time, Rect::new(k.x - w - 4.0, r.y, w, r.h), DIGITS, t.ink);
         let room = k.x - w - 12.0 - r.x - 16.0;
-        g.text(cities::name(*city), Rect::new(r.x + 16.0, r.y + 9.0, room, 20.0), STRONG, t.ink);
+        g.text(cities::name(*city), Rect::new(r.x + 16.0, r.y + 8.0, room, 20.0), STRONG, t.ink);
         if let Some(n) = there {
-            g.text(&n.note, Rect::new(r.x + 16.0, r.y + 30.0, room, 18.0), SMALL, t.dim);
+            g.text(&n.note, Rect::new(r.x + 16.0, r.y + 28.0, room, 18.0), SMALL, t.dim);
         }
         let over = s.hover == Some(Part::Remove(i));
         if over {
@@ -407,6 +416,7 @@ fn world(g: &mut Gfx, t: &Theme, s: &Scene) {
 fn search(g: &mut Gfx, t: &Theme, s: &Scene, typed: &Input, found: &[usize]) {
     g.text(i18n::t("tools.clock.add_city"), Rect::new(PAD, BAR + 4.0, WIDE, 34.0), STRONG.align(Align::Center), t.dim);
     typing(g, t, search_line(), typed, i18n::t("tools.clock.search"), true);
+    position(g, t, Rect { h: SLIM_ROWS as f32 * SLIM, ..slim(0) }, s.top, SLIM_ROWS, found.len());
     for (i, city) in found.iter().skip(s.top).take(SLIM_ROWS).enumerate() {
         let r = slim(i);
         if s.hover == Some(Part::Pick(s.top + i)) {
@@ -430,7 +440,7 @@ mod tests {
     use crate::tools::frame;
 
     fn scene<'a>(alarms: &'a [Alarm], watch: &'a Watch, world: &'a [usize]) -> Scene<'a> {
-        Scene { tab: Tab::Alarms, alarms, edit: None, watch, now: 0, world, search: None, top: 0, hover: None, foot: "" }
+        Scene { tab: Tab::Alarms, alarms, edit: None, watch, now: 0, world, search: None, top: 0, hover: None, next: "" }
     }
 
     fn alarm(at: i64, days: u8, on: bool, name: &str) -> Alarm {
@@ -460,8 +470,8 @@ mod tests {
                 }
             }
         }
-        // The line at the foot stays clear of the last row.
-        assert!(row(ROWS - 1).y + row(0).h <= bottom().y - 32.0 + 0.01);
+        // The lists end before the buttons below them.
+        assert!(row(ROWS - 1).y + row(0).h <= bottom().y - 8.0 && LAPS_TOP + LAPS as f32 * LAP <= bottom().y - 8.0 && slim(SLIM_ROWS).y <= bottom().y - 8.0);
     }
 
     #[test]
@@ -475,14 +485,17 @@ mod tests {
         let found = cities::found("a");
         for dark in [false, true] {
             let theme = theme(dark);
-            let base = || Scene { now: 127_350, foot: "7 sa 20 dk sonra çalacak", ..scene(&alarms, &w, &[20, 26, 37, 10]) };
+            let base = || Scene { now: 127_350, next: "7 sa 20 dk sonra çalacak", ..scene(&alarms, &w, &[20, 26, 37, 10]) };
+            let (many, fresh) = ([&alarms[..], &alarms[..]].concat(), Watch::default());
             let all = [
                 ("alarms", Scene { hover: Some(Part::Alarm(1)), ..base() }),
                 ("edit", Scene { edit: Some(&e), ..base() }),
                 ("watch", Scene { tab: Tab::Watch, ..base() }),
                 ("world", Scene { tab: Tab::World, hover: Some(Part::Remove(1)), ..base() }),
                 ("search", Scene { search: Some((&typed, &found)), hover: Some(Part::Pick(2)), ..base() }),
-                ("empty", Scene { alarms: &[], foot: "", ..base() }),
+                ("empty", Scene { alarms: &[], next: "", ..base() }),
+                ("many", Scene { alarms: &many, top: 2, ..base() }),
+                ("fresh", Scene { tab: Tab::Watch, watch: &fresh, ..base() }),
             ];
             for (name, s) in all {
                 snapshot(&format!("clock-{name}-{}", if dark { "dark" } else { "light" }), SIZE.0, SIZE.1, |g| {

@@ -2,7 +2,6 @@
 
 use super::*;
 
-
 /// Resting perch according to the options. `big`: line, perch or nothing over a maximised window.
 pub(super) fn rest_as(real: View, off: bool, big: u32) -> View {
     match (real, big) {
@@ -16,7 +15,9 @@ pub(super) fn rest_as(real: View, off: bool, big: u32) -> View {
 /// What should show on that screen given the foreground window?
 pub fn rest_for(front: HWND, monitor: HMONITOR) -> View {
     unsafe {
-        if !front.is_invalid() && is_shell_ui(front) {
+        let here = !front.is_invalid() && MonitorFromWindow(front, MONITOR_DEFAULTTONEAREST) == monitor;
+        // Start or a flyout on another screen says nothing about this one: a film goes on here.
+        if here && is_shell_ui(front) {
             return View::Rest;
         }
         let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
@@ -27,8 +28,7 @@ pub fn rest_for(front: HWND, monitor: HMONITOR) -> View {
         // normal window on the same screen was switched to (e.g. Alt+Tab from full screen), it comes forward.
         let spot = POINT { x: (info.rcMonitor.left + info.rcMonitor.right) / 2, y: info.rcMonitor.top + 10 };
         let mut r = RECT::default();
-        let on_same_monitor = !front.is_invalid() && !is_overlay(front) && !is_desktop(front) && MonitorFromWindow(front, MONITOR_DEFAULTTONEAREST) == monitor;
-        let front = if on_same_monitor { front } else { window_under(spot) };
+        let front = if here && !is_overlay(front) && !is_desktop(front) { front } else { window_under(spot) };
         if front.is_invalid() || is_desktop(front) || GetWindowRect(front, &mut r).is_err() {
             return View::Rest;
         }
@@ -42,7 +42,7 @@ fn is_shell_ui(h: HWND) -> bool {
     let n = unsafe { GetClassNameW(h, &mut name) } as usize;
     matches!(
         String::from_utf16_lossy(&name[..n]).as_str(),
-        "XamlExplorerHostPerchWindow" | "MultitaskingViewFrame" | "TaskSwitcherWnd" | "Windows.UI.Core.CoreWindow" | "WinPerch.Dock" | "WinPerch.SideDock" | "WinPerch.Perch" | "WinPerch.SidePerch"
+        "XamlExplorerHostIslandWindow" | "MultitaskingViewFrame" | "TaskSwitcherWnd" | "Windows.UI.Core.CoreWindow" | "WinPerch.Dock" | "WinPerch.SideDock" | "WinPerch.Perch" | "WinPerch.SidePerch"
     )
 }
 

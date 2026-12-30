@@ -66,6 +66,10 @@ pub struct Sheet {
     changed: Option<Area>,
     past: Vec<Step>,
     future: Vec<Step>,
+    /// It began as empty paper, not as a picture.
+    blank: bool,
+    /// Room was made for something still being placed: what could be done again before, and whether it was edited.
+    grown: Option<(Vec<Step>, bool)>,
     /// Key of the picture on the graphics card; new when the size changes.
     pub id: u64,
     stale: Option<u64>,
@@ -75,11 +79,11 @@ pub struct Sheet {
 
 impl Sheet {
     pub fn new(w: u32, h: u32, px: Vec<u8>) -> Self {
-        Self { w, h, shown: px.clone(), px, draft: None, changed: None, past: Vec::new(), future: Vec::new(), id: image::new_id(), stale: None, edited: false }
+        Self { w, h, shown: px.clone(), px, draft: None, changed: None, past: Vec::new(), future: Vec::new(), blank: false, grown: None, id: image::new_id(), stale: None, edited: false }
     }
 
     pub fn blank(w: u32, h: u32) -> Self {
-        Self::new(w, h, vec![255; w as usize * h as usize * 4])
+        Self { blank: true, ..Self::new(w, h, vec![255; w as usize * h as usize * 4]) }
     }
 
     pub fn size(&self) -> (u32, u32) {
@@ -90,9 +94,9 @@ impl Sheet {
         Area { left: 0, top: 0, right: self.w, bottom: self.h }
     }
 
-    /// Nothing has been drawn on it yet.
+    /// Empty paper on which nothing has been drawn yet.
     pub fn untouched(&self) -> bool {
-        self.past.is_empty() && !self.edited
+        self.blank && self.past.is_empty() && !self.edited
     }
 
     pub fn can_undo(&self) -> bool {
@@ -135,6 +139,7 @@ impl Sheet {
 
     /// The unfinished drawing becomes part of the picture.
     pub fn finish(&mut self) {
+        self.grown = None;
         let Some(a) = self.draft.take() else { return };
         let old = self.cut(a);
         for r in a.rows(self.w) {
@@ -156,7 +161,16 @@ impl Sheet {
         self.replace(w, h, self.cut(a));
     }
 
-    /// Makes room at the right and bottom, in white.
+    /// Drops the unfinished drawing, and the room made for it.
+    pub fn give_up(&mut self) {
+        self.drop_draft();
+        if let Some((future, edited)) = self.grown.take() {
+            self.undo();
+            (self.future, self.edited) = (future, edited);
+        }
+    }
+
+    /// Makes room at the right and bottom, in white, for something about to be placed.
     pub fn grow(&mut self, w: u32, h: u32) {
         let (w, h) = (w.max(self.w), h.max(self.h));
         if (w, h) == self.size() {
@@ -168,7 +182,9 @@ impl Sheet {
             let start = y * w as usize * 4;
             px[start..start + r.len()].copy_from_slice(&self.px[r]);
         }
+        let before = (std::mem::take(&mut self.future), self.edited);
         self.replace(w, h, px);
+        self.grown = Some(before);
     }
 
     fn cut(&self, a: Area) -> Vec<u8> {
@@ -266,6 +282,31 @@ mod tests {
         dot(&mut s, 0, 0, 1);
         s.finish();
         assert!(!s.can_redo() && s.edited);
+    }
+
+    #[test]
+    fn room_made_for_nothing_is_taken_back() {
+        let mut s = Sheet::blank(8, 6);
+        dot(&mut s, 2, 3, 10);
+        s.finish();
+        s.undo();
+        s.edited = false;
+        let clean = s.px.clone();
+        s.grow(20, 3);
+        dot(&mut s, 19, 1, 10);
+        assert!(s.size() == (20, 6) && s.edited);
+        s.give_up();
+        // As if nothing had happened: what was undone before can still be done again.
+        assert!(s.size() == (8, 6) && s.px == clean && s.shown == clean && !s.edited && s.can_redo() && !s.can_undo());
+        // Once it is put down the room stays, and giving up something else later does not take it back.
+        s.grow(20, 3);
+        dot(&mut s, 19, 1, 10);
+        s.finish();
+        dot(&mut s, 0, 0, 10);
+        s.give_up();
+        assert_eq!((s.size(), s.px[(20 + 19) * 4], s.px[0]), ((20, 6), 10, 255));
+        // A picture opened from a file is not empty paper.
+        assert!(!Sheet::new(8, 6, clean).untouched());
     }
 
     #[test]

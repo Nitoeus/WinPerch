@@ -1,8 +1,7 @@
-//! Pins and folders: the start menu's are in `baslat.txt`, the dock's in `sabitler.txt`.
+//! Pins and folders: the start menu's are in `start-pins.txt`, the dock's in `dock-pins.txt`.
 
 use crate::search::Hit;
-use crate::i18n;
-use crate::sys;
+use crate::{disk, i18n};
 use std::path::PathBuf;
 
 #[derive(Clone, PartialEq, Debug)]
@@ -27,12 +26,34 @@ const FIRST: [&str; 14] = [
 const SEED: usize = 12;
 
 impl Pins {
+    /// None if never edited. While the file cannot be read there are none; they come back with `save`.
     pub fn load() -> Option<Self> {
-        std::fs::read_to_string(path()).ok().map(|t| Self::parse(&t))
+        match disk::read(&path()) {
+            Some(text) if text.is_empty() && !path().exists() => None,
+            text => Some(Self::parse(&text.unwrap_or_default())),
+        }
     }
 
-    pub fn save(&self) {
-        sys::write_safely(&path(), &self.text());
+    pub fn save(&mut self) {
+        if let Some(text) = disk::missed(&path()) {
+            self.take_in(Self::parse(&text));
+        }
+        disk::write(&path(), &self.text());
+    }
+
+    /// Adds, behind its own, those it does not have.
+    pub fn take_in(&mut self, others: Self) {
+        for p in others.0 {
+            match p {
+                Pin::App(t) => self.add(&t),
+                Pin::Folder { name, mut apps } => {
+                    apps.retain(|t| !self.has(t));
+                    if !apps.is_empty() {
+                        self.0.push(Pin::Folder { name, apps });
+                    }
+                }
+            }
+        }
     }
 
     pub fn parse(text: &str) -> Self {
@@ -185,13 +206,13 @@ impl Pins {
         self.0[folder] = Pin::Folder { name, apps };
     }
 
-    /// Deletes the standalone twin of one in the folder; returns the folder's new index.
-    pub fn tidy(&mut self, folder: usize) -> usize {
+    /// Deletes the standalone twins of those in the folder; returns the new index of what was at `at`.
+    pub fn tidy(&mut self, folder: usize, at: usize) -> usize {
         let apps = self.apps(folder).to_vec();
         let alone = |p: &Pin| matches!(p, Pin::App(t) if apps.contains(t));
-        let before = self.0.iter().take(folder).filter(|p| alone(p)).count();
+        let before = self.0.iter().take(at).filter(|p| alone(p)).count();
         self.0.retain(|p| !alone(p));
-        folder - before
+        at - before
     }
 
     /// Moves out of the folder to the menu.
@@ -246,6 +267,15 @@ mod tests {
     }
 
     #[test]
+    fn those_found_again_go_behind_the_new_ones() {
+        let mut p = pins(&["x", "b"]);
+        let mut old = pins(&["a", "b"]);
+        old.0.extend([folder("k", &["c", "x"]), folder("l", &["b"])]);
+        p.take_in(old);
+        assert_eq!(p.0, [Pin::App("x".into()), Pin::App("b".into()), Pin::App("a".into()), folder("k", &["c"])]);
+    }
+
+    #[test]
     fn dropping_one_on_another_makes_a_folder() {
         let mut p = pins(&["a", "b", "c"]);
         p.join(0, 2);
@@ -289,7 +319,7 @@ mod tests {
         p.0.push(folder("k", &[]));
         p.toggle(2, "a");
         p.toggle(2, "z");
-        let at = p.tidy(2);
+        let at = p.tidy(2, 2);
         assert_eq!((at, p.0.len(), p.apps(1).len()), (1, 2, 2));
         p.toggle(1, "z");
         assert!(!p.has("z") && p.has("a"));

@@ -8,7 +8,7 @@ use crate::measure::{HEADING, R_LARGE, R_MEDIUM, SMALL, STRONG, TINY};
 use crate::plate;
 use crate::theme::Theme;
 use crate::tools::frame::BAR;
-use crate::tools::parts::LABEL;
+use crate::tools::parts;
 
 pub const PAD: f32 = 14.0;
 pub const GAP: f32 = 6.0;
@@ -70,16 +70,8 @@ pub fn tab(convert: bool) -> Rect {
 }
 
 pub fn tabs(g: &mut Gfx, t: &Theme, convert: bool, hover: Option<Part>) {
-    let (a, b) = (tab(false), tab(true));
-    plate::card(g, t, Rect::new(a.x, a.y, a.w + b.w, a.h), R_MEDIUM);
-    for (to, r, name) in [(false, a, i18n::t("tools.calculator.sum")), (true, b, i18n::t("tools.calculator.convert"))] {
-        if to == convert {
-            g.fill(r, R_MEDIUM, t.accent());
-        } else if hover == Some(Part::Tab(to)) {
-            g.fill(r, R_MEDIUM, t.hover());
-        }
-        g.text(name, r, LABEL.align(Align::Center), if to == convert { t.surface } else { t.ink });
-    }
+    let over = if let Some(Part::Tab(to)) = hover { Some(to as usize) } else { None };
+    parts::tabs(g, t, &[(tab(false), i18n::t("tools.calculator.sum")), (tab(true), i18n::t("tools.calculator.convert"))], convert as usize, over);
 }
 
 /// The typed line; the button that copies stands at its left.

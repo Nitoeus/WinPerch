@@ -134,8 +134,8 @@ fn theme(g: &mut Gfx, s: &Scene, t: &Theme, place: Rect, i: usize) {
         g.fill(mark, 8.0, front);
         g.icon(TICK, mark, 85, back);
     }
-    let name = Rect::new(place.x, place.y + place.h + 4.0, place.w, 15.0);
-    g.text(size::ground_name(i, t.light), name, Font::new(110, if picked { 600 } else { 400 }).align(Align::Center), if picked || over { t.ink } else { t.dim });
+    let name = Rect::new(place.x, place.y + place.h + 4.0, place.w, 16.0);
+    g.text(size::ground_name(i, t.light), name, if picked { CAPTION } else { SMALL }.align(Align::Center), if picked || over { t.ink } else { t.dim });
 }
 
 fn accents(g: &mut Gfx, s: &Scene, t: &Theme, gone: f32) {

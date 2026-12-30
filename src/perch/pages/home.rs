@@ -19,18 +19,18 @@ impl Page for Home {
     }
 
     fn height(&self, _: &Scene) -> f32 {
-        224.0
+        208.0
     }
 
     fn zones(&self, s: &Scene, z: &mut Vec<(Rect, Act)>) {
         if let Some(m) = &s.media {
-            z.extend([(button(0), Act::Previous), (button(1), Act::Play), (button(2), Act::Next)]);
+            z.extend([(PLAY, Act::Play), (BACK, Act::Previous), (NEXT, Act::Next)]);
             if m.can_seek && m.duration > 0.0 {
-                z.push((SEEK, Act::Seek));
+                z.push((seek(m), Act::Seek));
             }
             if s.volume.is_some() {
-                z.push((Rect::new(MUSIC_VOLUME.x - 28.0, MUSIC_VOLUME.y, 22.0, 20.0), Act::Mute));
-                z.push((MUSIC_VOLUME, Act::Volume));
+                z.push((SPEAKER, Act::Mute));
+                z.push((grip(MUSIC_VOLUME), Act::Volume));
             }
         }
     }
@@ -60,7 +60,7 @@ impl Page for Home {
 
     fn drag(&self, app: &mut App, act: Act, x: f32) {
         if let (Act::Seek, Some(m)) = (act, &mut app.scene.media) {
-            m.assume_position(part(SEEK, x) as f64 * m.duration);
+            m.assume_position(part(seek(m), x) as f64 * m.duration);
         }
     }
 
@@ -71,9 +71,28 @@ impl Page for Home {
     }
 }
 
-const COVER: Rect = Rect::new(LEFT, 56.0, 92.0, 92.0);
-pub const SEEK: Rect = Rect::new(LEFT, 164.0, INNER, 20.0);
-const MUSIC_VOLUME: Rect = Rect::new(LEFT + 404.0, 130.0, 124.0, 20.0);
+const COVER: Rect = Rect::new(LEFT, TOP_Y, 108.0, 108.0);
+/// Name of the song, over the whole width beside the cover.
+const TEXT: Rect = Rect::new(COVER.x + COVER.w + 20.0, TOP_Y + 3.0, INNER - COVER.w - 20.0, 26.0);
+/// The row of buttons, with the volume at its end.
+const PLAY: Rect = Rect::new(TEXT.x + 40.0, TOP_Y + 63.0, 44.0, 44.0);
+const BACK: Rect = Rect::new(PLAY.x - 51.0, PLAY.y + 2.0, 40.0, 40.0);
+const NEXT: Rect = Rect::new(PLAY.x + PLAY.w + 11.0, PLAY.y + 2.0, 40.0, 40.0);
+const MUSIC_VOLUME: Rect = Rect::new(LEFT + INNER - 137.0, PLAY.y + 12.0, 130.0, 20.0);
+const SPEAKER: Rect = Rect::new(MUSIC_VOLUME.x - 41.0, PLAY.y + 7.0, 30.0, 30.0);
+/// The played time, the wave and the time left stand in one row.
+const TIMES: Rect = Rect::new(LEFT, 172.0, INNER, 20.0);
+
+/// Where the wave stands between the times, which take as much room as the longest of them needs.
+fn seek(m: &media::Media) -> Rect {
+    let side = match m.duration {
+        ..=0.0 => 0.0,
+        ..600.0 => 36.0,
+        ..3600.0 => 46.0,
+        _ => 64.0,
+    };
+    Rect::new(TIMES.x + side, TIMES.y, TIMES.w - 2.0 * side, TIMES.h)
+}
 
 /// How much of the cover's colours is laid behind the page.
 const HAZE: f32 = 0.6;
@@ -86,9 +105,6 @@ pub fn hazy_ground(t: &Theme) -> Color {
     t.ground().mix(farthest, HAZE)
 }
 
-fn button(i: usize) -> Rect {
-    Rect::new(LEFT + 376.0 + i as f32 * 54.0, 74.0, 40.0, 40.0)
-}
 
 /// Colours of the cover, spread behind the page.
 fn haze(g: &mut Gfx, s: &Scene) {
@@ -113,37 +129,32 @@ fn player(g: &mut Gfx, s: &Scene) {
     };
     let accent = s.accent();
     cover(g, t, m, COVER, 18.0);
-    let (x, w) = (COVER.x + 112.0, 252.0);
-    g.text(&m.title, Rect::new(x, 72.0, w, 28.0), Font::new(200, 700), t.ink);
-    g.text(&m.artist, Rect::new(x, 100.0, w, 22.0), Font::new(145, 400), accent);
-    let play = if m.playing { '\u{F8AE}' } else { '\u{F5B0}' };
-    for (i, (icon, act, size)) in [('\u{EB9E}', Act::Previous, 220), (play, Act::Play, 260), ('\u{EB9D}', Act::Next, 220)].into_iter().enumerate() {
-        plate::hover(g, t, button(i), 20.0, s.hover == Some(act));
-        let b = button(i);
-        match act {
-            Act::Play => g.icon(icon, b, size, t.ink),
-            _ => {
-                let dir = if act == Act::Next { 1.0 } else { -1.0 };
-                for x in [8.0, 20.0] {
-                    g.triangle(Rect::new(b.x + x + 1.0, b.y + 13.5, 10.0, 13.0), dir, t.ink);
-                }
-            }
-        }
+    g.text(&m.title, TEXT, Font::new(190, 700), t.ink);
+    g.text(&m.artist, Rect { y: TEXT.y + 27.0, h: 22.0, ..TEXT }, Font::new(145, 400), accent);
+    // The play button stands out: it is the one that is looked for.
+    let over = s.hover == Some(Act::Play);
+    let round = plate::grown(PLAY, over);
+    g.fill(round, round.w / 2.0, t.ink);
+    g.icon(if m.playing { '\u{F8AE}' } else { '\u{F5B0}' }, PLAY, 190, t.surface);
+    for (r, icon, act) in [(BACK, '\u{F8AC}', Act::Previous), (NEXT, '\u{F8AD}', Act::Next)] {
+        plate::hover(g, t, r, r.w / 2.0, s.hover == Some(act));
+        g.icon(icon, r, 180, t.ink);
     }
     if let Some((level, muted)) = s.volume {
-        g.icon(speaker_icon(level, muted), Rect::new(MUSIC_VOLUME.x - 28.0, MUSIC_VOLUME.y, 22.0, 20.0), 130, t.dim);
+        plate::hover(g, t, SPEAKER, R_SMALL, s.hover == Some(Act::Mute));
+        g.icon(speaker_icon(level, muted), SPEAKER, 160, t.dim);
         slider(g, s, MUSIC_VOLUME, if muted { 0.0 } else { level });
     }
     // Played part is a wave, the cursor a vertical bar, the rest a flat line.
-    let mid = SEEK.y + SEEK.h / 2.0;
-    let at = SEEK.x + SEEK.w * m.progress();
-    g.fill(Rect::new(at + 5.0, mid - 1.5, SEEK.x + SEEK.w - at - 5.0, 3.0), 1.5, t.veil.a(0.2));
-    g.wave(SEEK.x + 1.0, at - 4.0, mid, if m.playing { 3.2 } else { 0.0 }, 3.0, accent);
+    let line = seek(m);
+    let mid = line.y + line.h / 2.0;
+    let at = line.x + line.w * m.progress();
+    g.fill(Rect::new(at + 5.0, mid - 1.5, line.x + line.w - at - 5.0, 3.0), 1.5, t.veil.a(0.2));
+    g.wave(line.x + 1.0, at - 4.0, mid, if m.playing { 3.2 } else { 0.0 }, 3.0, accent);
     g.fill(Rect::new(at - 1.8, mid - 8.5, 3.6, 17.0), 1.8, t.ink);
     if m.duration > 0.0 {
-        let times = Rect::new(SEEK.x, SEEK.y + 22.0, SEEK.w, 16.0);
-        g.text(&minutes(m.position()), times, TINY, t.dim);
-        g.text(&format!("-{}", minutes(m.duration - m.position())), times, TINY.align(Align::Right), t.dim);
+        g.text(&minutes(m.position()), TIMES, TINY, t.dim);
+        g.text(&format!("-{}", minutes(m.duration - m.position())), TIMES, TINY.align(Align::Right), t.dim);
     }
 }
 

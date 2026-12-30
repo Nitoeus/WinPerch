@@ -1,6 +1,6 @@
 //! Cities of the world clock and what time it is there. Windows knows the time zones and their summer times.
 
-use crate::{i18n, sys};
+use crate::{disk, i18n, sys};
 use std::path::Path;
 use std::sync::OnceLock;
 use windows::Win32::Foundation::SYSTEMTIME;
@@ -65,14 +65,14 @@ pub fn found(text: &str) -> Vec<usize> {
 }
 
 pub fn load(path: &Path) -> Vec<usize> {
-    match std::fs::read_to_string(path) {
-        Ok(t) => t.lines().filter_map(|l| CITIES.iter().position(|c| c.0 == l)).collect(),
-        Err(_) => FIRST.into(),
+    match disk::read(path) {
+        Some(t) if path.exists() => t.lines().filter_map(|l| CITIES.iter().position(|c| c.0 == l)).collect(),
+        _ => FIRST.into(),
     }
 }
 
 pub fn save(path: &Path, all: &[usize]) {
-    sys::write_safely(path, &all.iter().map(|i| format!("{}\n", CITIES[*i].0)).collect::<String>());
+    disk::write(path, &all.iter().map(|i| format!("{}\n", CITIES[*i].0)).collect::<String>());
 }
 
 /// The zones of `CITIES`, in the same order.

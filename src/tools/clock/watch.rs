@@ -1,6 +1,6 @@
 //! Stopwatch. It keeps the moment it was started, so it goes on counting while the window is closed.
 
-use crate::sys;
+use crate::disk;
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -55,7 +55,7 @@ impl Watch {
     }
 
     pub fn load(path: &Path) -> Self {
-        let text = std::fs::read_to_string(path).unwrap_or_default();
+        let text = disk::read(path).unwrap_or_default();
         let mut numbers = text.split_whitespace().map_while(|n| n.parse::<i64>().ok());
         let since = numbers.next().filter(|s| *s > 0);
         Self { since, before: numbers.next().unwrap_or(0), laps: numbers.take(MOST).collect() }
@@ -63,7 +63,7 @@ impl Watch {
 
     pub fn save(&self, path: &Path) {
         let all = [self.since.unwrap_or(0), self.before].iter().chain(&self.laps).map(|n| n.to_string()).collect::<Vec<_>>();
-        sys::write_safely(path, &all.join(" "));
+        disk::write(path, &all.join(" "));
     }
 }
 

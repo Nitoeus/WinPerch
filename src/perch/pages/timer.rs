@@ -71,15 +71,19 @@ impl Page for Timer {
     }
 }
 
+/// Once it has begun, what is left changes, also while it is paused; before that, the length.
 pub fn step_timer(tm: &mut TimerState, delta: i32) {
-    if tm.running {
-        let next = (tm.left as i32 + delta).clamp(60, 99 * 60) as u32;
-        tm.left = next;
-        tm.total = tm.total.max(next);
+    const MOST: i32 = 99 * 60;
+    if tm.running || tm.left != tm.total {
+        let next = tm.left as i32 + delta;
+        // With less than that left there is nothing to take away.
+        if next > 0 {
+            tm.left = next.min(MOST) as u32;
+            tm.total = tm.total.max(tm.left);
+        }
     } else {
-        let next = (tm.total as i32 + delta).clamp(60, 99 * 60) as u32;
-        tm.total = next;
-        tm.left = next;
+        tm.total = (tm.total as i32 + delta).clamp(60, MOST) as u32;
+        tm.left = tm.total;
     }
 }
 
@@ -163,6 +167,20 @@ mod tests {
         assert_eq!((tm.total, tm.left), (60, 60));
         step_timer(&mut tm, 60);
         assert_eq!((tm.total, tm.left), (120, 120));
+        // Half a minute left does not become a whole one; paused, it goes on from where it was.
+        for running in [true, false] {
+            tm = TimerState { total: 1500, left: 30, running };
+            step_timer(&mut tm, -60);
+            assert_eq!((tm.total, tm.left), (1500, 30));
+            tm.left = 754;
+            step_timer(&mut tm, 60);
+            assert_eq!((tm.total, tm.left), (1500, 814));
+            step_timer(&mut tm, -60);
+            assert_eq!((tm.total, tm.left), (1500, 754));
+            tm.left = 1490;
+            step_timer(&mut tm, 60);
+            assert_eq!((tm.total, tm.left), (1550, 1550));
+        }
 
         tm = TimerState { total: 120, left: 2, running: true };
         assert!(!tick_timer(&mut tm, 0) && !tick_timer(&mut tm, 1));

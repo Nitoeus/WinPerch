@@ -1,12 +1,13 @@
 //! Searching apps, files and Windows settings. The index is kept in memory.
 
+use super::index::{self, Entry};
 use crate::image::{self, Pixels};
 use crate::service::{News, Outbox, spawn_single};
-use crate::own::{self, Own};
+use crate::own::Own;
 use crate::recent;
 use crate::typo;
 use crate::units;
-use crate::{actions, aliases, calc, commands, rates};
+use crate::{aliases, calc, commands, disk, log, rates};
 use crate::i18n;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -14,14 +15,14 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 use windows::Win32::Foundation::SIZE;
+use windows::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_BELOW_NORMAL};
+use windows::Win32::System::WinRT::{RO_INIT_SINGLETHREADED, RoInitialize};
 use windows::Win32::UI::Shell::*;
-use windows::core::{HSTRING, Interface, Result, w};
+use windows::core::{Error, HSTRING, Interface, Result};
 
 pub const MAX_HITS: usize = 6;
 /// With fewer exact finds than this, names that differ by a typing mistake are looked at too.
 const FEW: usize = 3;
-const MAX_FILES: usize = 40_000;
-const MAX_DEPTH: usize = 7;
 const STALE: Duration = Duration::from_secs(300);
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -76,15 +77,7 @@ pub struct Catalog {
     pub files: Vec<Hit>,
 }
 
-struct Entry {
-    name: String,
-    key: String,
-    /// Folded names it is also typed as: see `aliases`.
-    also: Vec<String>,
-    target: String,
-    kind: Kind,
-}
-
+#[derive(Clone)]
 pub enum Cmd {
     Query(u64, String, Outbox),
     /// Contents of the start menu. Icons of the named ones come first, at the requested pixel size.
@@ -92,131 +85,221 @@ pub enum Cmd {
     /// Search opened: refresh the index if stale.
     Warm,
     Used(String),
+    /// A new index; None if it could not be made.
+    Index(Option<Vec<Entry>>),
 }
 
-/// The perch and dock share one index. It is built on the first search; until then it holds no memory.
+impl Cmd {
+    /// The window that asks; None if this is no question.
+    fn from(&self) -> Option<isize> {
+        match self {
+            Self::Query(.., out) | Self::Browse(.., out) => Some(out.hwnd),
+            _ => None,
+        }
+    }
+}
+
+/// The perch and dock share one index. It is made on the first search; until then it holds no memory.
 pub fn send(cmd: Cmd) {
     static SERVICE: OnceLock<Sender<Cmd>> = OnceLock::new();
     let tx = SERVICE.get_or_init(|| {
         let (tx, rx) = channel();
-        spawn_single("search", move || run(&rx));
+        let own = tx.clone();
+        spawn_single("search", move || run(&rx, &own));
         tx
     });
     let _ = tx.send(cmd);
 }
 
-fn run(rx: &Receiver<Cmd>) -> Result<()> {
-    let mut entries = index()?;
-    let mut built = Instant::now();
-    let mut used = load_used();
-    let mut added = None;
-    let mut icons: Icons = HashMap::new();
-    let mut pixels = 48;
-    while let Ok(first) = rx.recv() {
-        let mut query = None;
-        let mut warm = false;
-        for cmd in std::iter::once(first).chain(rx.try_iter()) {
+struct Service<'a> {
+    rx: &'a Receiver<Cmd>,
+    own: &'a Sender<Cmd>,
+    /// Taken from `rx` but not yet followed.
+    later: Vec<Cmd>,
+    entries: Vec<Entry>,
+    /// When the index was last made, and whether a new one is on its way.
+    listed: Option<Instant>,
+    listing: bool,
+    /// Searches answered meanwhile; they are answered again with the new index.
+    open: Vec<Cmd>,
+    used: HashMap<String, u32>,
+    added: Option<HashMap<String, i64>>,
+    icons: HashMap<String, Arc<Pixels>>,
+    pixels: i32,
+}
+
+fn run(rx: &Receiver<Cmd>, own: &Sender<Cmd>) -> Result<()> {
+    let entries = index::quick()?;
+    let mut s = Service { rx, own, later: Vec::new(), entries, listed: None, listing: false, open: Vec::new(), used: load_used(), added: None, icons: HashMap::new(), pixels: 48 };
+    s.list();
+    loop {
+        if s.later.is_empty() {
+            let Ok(cmd) = rx.recv() else { return Ok(()) };
+            s.later.push(cmd);
+        }
+        for ask in s.follow() {
+            s.answer(ask)?;
+        }
+    }
+}
+
+/// Of each window only the newest question counts.
+fn put(asks: &mut Vec<Cmd>, ask: Cmd) {
+    asks.retain(|a| a.from() != ask.from());
+    asks.push(ask);
+}
+
+impl Service<'_> {
+    /// Makes the index anew on a thread of its own: the files take seconds, and what is typed meanwhile does not wait.
+    fn list(&mut self) {
+        let own = self.own.clone();
+        let work = move || {
+            unsafe {
+                let _ = RoInitialize(RO_INIT_SINGLETHREADED);
+                let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+            }
+            let made = std::panic::catch_unwind(index::whole).unwrap_or_else(|_| Err(Error::empty()));
+            let _ = own.send(Cmd::Index(made.inspect_err(|e| log::line(&format!("could not list what can be searched: {e}"))).ok()));
+        };
+        self.listing = std::thread::Builder::new().name("search index".into()).spawn(work).is_ok();
+        self.listed = Some(Instant::now());
+    }
+
+    /// Does what the commands say; returns the questions among them.
+    fn follow(&mut self) -> Vec<Cmd> {
+        self.later.extend(self.rx.try_iter());
+        let mut asks = Vec::new();
+        for cmd in std::mem::take(&mut self.later) {
             match cmd {
-                Cmd::Query(id, text, out) => query = Some(Ask::Find(id, text, out)),
-                Cmd::Browse(id, wanted, size, out) => {
-                    if std::mem::replace(&mut pixels, size) != size {
-                        icons.clear();
+                Cmd::Query(..) => put(&mut asks, cmd),
+                Cmd::Browse(_, _, pixels, _) => {
+                    if std::mem::replace(&mut self.pixels, pixels) != pixels {
+                        self.icons.clear();
                     }
-                    query = Some(Ask::All(id, wanted, out));
+                    put(&mut asks, cmd);
                 }
-                Cmd::Warm => warm = built.elapsed() > STALE,
+                Cmd::Warm if !self.listing && self.listed.is_none_or(|t| t.elapsed() > STALE) => self.list(),
+                Cmd::Warm => {}
                 Cmd::Used(target) => {
-                    *used.entry(target).or_insert(0) += 1;
-                    save_used(&used);
+                    *self.used.entry(target).or_insert(0) += 1;
+                    save_used(&mut self.used);
+                }
+                Cmd::Index(all) => {
+                    self.listing = false;
+                    match all {
+                        Some(all) => (self.entries, self.added) = (all, None),
+                        // The next search tries again.
+                        None => self.listed = None,
+                    }
+                    let open = std::mem::take(&mut self.open);
+                    asks.splice(0..0, open.into_iter().filter(|o| !asks.iter().any(|a: &Cmd| a.from() == o.from())).collect::<Vec<_>>());
                 }
             }
         }
-        if icons.len() > 600 {
-            icons.clear();
+        if self.icons.len() > 600 {
+            self.icons.clear();
         }
-        match &query {
-            Some(Ask::Find(id, text, out)) => {
+        asks
+    }
+
+    /// Has something been asked meanwhile?
+    fn newer(&mut self) -> bool {
+        self.later.extend(self.rx.try_iter());
+        self.later.iter().any(|c| c.from().is_some())
+    }
+
+    fn answer(&mut self, ask: Cmd) -> Result<()> {
+        let whole = match &ask {
+            Cmd::Query(id, text, out) => {
                 let marks = crate::sys::number_marks();
-                let mut hits = with_answer(text, marks, with_command(text, &entries, find(&entries, &used, text)));
+                let mut hits = with_answer(text, marks, with_command(text, &self.entries, find(&self.entries, &self.used, text)));
                 if units::read(text, marks).is_some_and(|a| a.from.kind == units::Kind::Money) {
-                    let (id, text, out) = (*id, text.clone(), out.clone());
                     // Looked for again once they are here.
-                    rates::refresh(move || send(Cmd::Query(id, text, out)));
+                    let (own, again) = (self.own.clone(), ask.clone());
+                    rates::refresh(move || drop(own.send(again)));
                 }
-                draw_icons(&mut hits, 0.., &mut icons, pixels, |hits| out.send(News::Hits { query: *id, hits: hits.to_vec() }));
-            }
-            Some(Ask::All(id, wanted, out)) => {
-                browse(&entries, &used, &mut added, *id, wanted, out, &mut icons, pixels);
-                // A program just installed or removed must not wait for the index to go stale.
-                let now = apps()?;
-                let set = |all: &mut dyn Iterator<Item = &Entry>| all.map(|e| e.target.clone()).collect::<HashSet<_>>();
-                if set(&mut now.iter()) != set(&mut entries.iter().filter(|e| e.kind == Kind::App)) {
-                    entries.retain(|e| e.kind != Kind::App);
-                    entries.extend(now);
-                    added = None;
-                    browse(&entries, &used, &mut added, *id, wanted, out, &mut icons, pixels);
+                if self.listing {
+                    put(&mut self.open, ask.clone());
                 }
+                let more = self.listing && !text.trim().is_empty() && !hits.first().is_some_and(|h| meant(&self.entries, text, h));
+                self.draw_icons(&mut hits, 0.., |hits| out.send(News::Hits { query: *id, hits: hits.to_vec(), more }))
             }
-            None => {}
+            Cmd::Browse(id, wanted, _, out) => {
+                let mut whole = self.browse(*id, wanted, out);
+                if whole {
+                    // A program just installed or removed must not wait for the index to go stale.
+                    let now = index::apps()?;
+                    let set = |all: &mut dyn Iterator<Item = &Entry>| all.map(|e| e.target.clone()).collect::<HashSet<_>>();
+                    if set(&mut now.iter()) != set(&mut self.entries.iter().filter(|e| e.kind == Kind::App)) {
+                        self.entries.retain(|e| e.kind != Kind::App);
+                        self.entries.extend(now);
+                        self.added = None;
+                        whole = self.browse(*id, wanted, out);
+                    }
+                }
+                whole
+            }
+            _ => true,
+        };
+        // Broken off for another window: the rest comes after its answer.
+        if !whole && !self.later.iter().any(|c| c.from() == ask.from()) {
+            self.later.push(ask);
         }
-        if warm {
-            entries = index()?;
-            built = Instant::now();
-            added = None;
-        }
+        Ok(())
     }
-    Ok(())
-}
 
-enum Ask {
-    Find(u64, String, Outbox),
-    All(u64, Vec<String>, Outbox),
-}
-
-type Icons = HashMap<String, Option<Arc<Pixels>>>;
-
-/// Icons may come slowly: the list is shown first as is, then again as icons arrive.
-fn draw_icons(hits: &mut [Hit], order: impl IntoIterator<Item = usize>, icons: &mut Icons, pixels: i32, show: impl Fn(&[Hit]) -> bool) {
-    for h in hits.iter_mut() {
-        h.icon = icons.get(&h.target).cloned().flatten();
-    }
-    show(hits);
-    let (mut late, n) = (0, hits.len());
-    for i in order.into_iter().take_while(|i| *i < n) {
-        if matches!(hits[i].kind, Kind::Setting | Kind::Answer) || icons.contains_key(&hits[i].target) {
-            continue;
+    /// Icons may come slowly: the list is shown first as is, then again as icons arrive. False if it was broken off for a
+    /// newer question.
+    fn draw_icons(&mut self, hits: &mut [Hit], order: impl IntoIterator<Item = usize>, show: impl Fn(&[Hit]) -> bool) -> bool {
+        for h in hits.iter_mut() {
+            h.icon = self.icons.get(&h.target).cloned();
         }
-        let icon = shell_icon_at(commands::parts(&hits[i].target).0, pixels);
-        icons.insert(hits[i].target.clone(), icon.clone());
-        hits[i].icon = icon;
-        late += 1;
-        if late % 24 == 0 {
+        show(hits);
+        let (mut late, n) = (0, hits.len());
+        let mut asked = vec![false; n];
+        let mut whole = true;
+        for i in order.into_iter().take_while(|i| *i < n) {
+            if std::mem::replace(&mut asked[i], true) || matches!(hits[i].kind, Kind::Setting | Kind::Answer) || hits[i].icon.is_some() {
+                continue;
+            }
+            if self.newer() {
+                whole = false;
+                break;
+            }
+            // One that Windows cannot give now is asked for again the next time.
+            let Some(icon) = shell_icon_at(commands::parts(&hits[i].target).0, self.pixels) else { continue };
+            self.icons.insert(hits[i].target.clone(), icon.clone());
+            hits[i].icon = Some(icon);
+            late += 1;
+            if late % 24 == 0 {
+                show(hits);
+            }
+        }
+        if late % 24 != 0 {
             show(hits);
         }
+        whole
     }
-    if late % 24 != 0 {
-        show(hits);
-    }
-}
 
-fn browse(entries: &[Entry], used: &HashMap<String, u32>, added: &mut Option<HashMap<String, i64>>, id: u64, wanted: &[String], out: &Outbox, icons: &mut Icons, pixels: i32) {
-    let mut all: Vec<&Entry> = entries.iter().filter(|e| e.kind == Kind::App).collect();
-    all.sort_by(|a, b| a.key.cmp(&b.key));
-    let added = added.get_or_insert_with(|| recent::added(all.iter().map(|e| (e.name.as_str(), e.target.as_str()))));
-    let apps: Vec<Hit> = all.iter().map(|e| hit(e)).collect();
-    let uses = |t: &String| used.get(t).copied().unwrap_or(0);
-    let mut often: Vec<String> = apps.iter().map(|h| h.target.clone()).filter(|t| uses(t) > 0).collect();
-    often.sort_by_key(|t| std::cmp::Reverse(uses(t)));
-    let fresh = recent::fresh(&apps, added, crate::sys::now());
-    let n = apps.len();
-    // Visible ones first: pins and recently added, files, then the rest.
-    let mut order: Vec<usize> = (0..n).filter(|i| wanted.contains(&apps[*i].target) || often.iter().take(12).any(|t| *t == apps[*i].target)).collect();
-    order.extend(fresh.iter().map(|f| f.0));
-    let mut hits = apps;
-    hits.extend(recent::files());
-    order.extend(n..hits.len());
-    order.extend(0..n);
-    draw_icons(&mut hits, order, icons, pixels, |h| out.send(News::Catalog { query: id, all: Catalog { apps: h[..n].to_vec(), used: often.clone(), fresh: fresh.clone(), files: h[n..].to_vec() } }));
+    fn browse(&mut self, id: u64, wanted: &[String], out: &Outbox) -> bool {
+        let mut all: Vec<&Entry> = self.entries.iter().filter(|e| e.kind == Kind::App).collect();
+        all.sort_by(|a, b| a.key.cmp(&b.key));
+        let added = self.added.get_or_insert_with(|| recent::added(all.iter().map(|e| (e.name.as_str(), e.target.as_str()))));
+        let apps: Vec<Hit> = all.iter().map(|e| hit(e)).collect();
+        let uses = |t: &String| self.used.get(t).copied().unwrap_or(0);
+        let mut often: Vec<String> = apps.iter().map(|h| h.target.clone()).filter(|t| uses(t) > 0).collect();
+        often.sort_by_key(|t| std::cmp::Reverse(uses(t)));
+        let fresh = recent::fresh(&apps, added, crate::sys::now());
+        let n = apps.len();
+        // Visible ones first: pins and recently added, files, then the rest.
+        let mut order: Vec<usize> = (0..n).filter(|i| wanted.contains(&apps[*i].target) || often.iter().take(12).any(|t| *t == apps[*i].target)).collect();
+        order.extend(fresh.iter().map(|f| f.0));
+        let mut hits = apps;
+        hits.extend(recent::files());
+        order.extend(n..hits.len());
+        order.extend(0..n);
+        self.draw_icons(&mut hits, order, |h| out.send(News::Catalog { query: id, all: Catalog { apps: h[..n].to_vec(), used: often.clone(), fresh: fresh.clone(), files: h[n..].to_vec() } }))
+    }
 }
 
 /// Also simplifies Turkish letters: typing "muzik" finds "Müzik".
@@ -262,6 +345,17 @@ fn words(s: &str) -> impl Iterator<Item = &str> {
     s.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty())
 }
 
+/// How well an entry fits what was typed; None if it is found, if at all, only by forgiving a mistake.
+fn matched(e: &Entry, query: &str) -> Option<i32> {
+    score(&e.key, query).max(aliases::score(&e.also, query))
+}
+
+/// Is this really what was typed, not a guess at a typing mistake?
+fn meant(entries: &[Entry], text: &str, h: &Hit) -> bool {
+    let query = fold(text.trim());
+    matches!(h.kind, Kind::Answer | Kind::Command) || entries.iter().any(|e| e.target == h.target && matched(e, &query).is_some())
+}
+
 fn find(entries: &[Entry], used: &HashMap<String, u32>, text: &str) -> Vec<Hit> {
     let query = fold(text.trim());
     let uses = |e: &Entry| used.get(&e.target).copied().unwrap_or(0).min(20) as i32;
@@ -270,7 +364,7 @@ fn find(entries: &[Entry], used: &HashMap<String, u32>, text: &str) -> Vec<Hit> 
         Kind::Setting => 8,
         Kind::File | Kind::Answer | Kind::Command => 0,
     };
-    let matched = |e: &Entry| score(&e.key, &query).max(aliases::score(&e.also, &query));
+    let matched = |e: &Entry| matched(e, &query);
     let ranked = |rank: &dyn Fn(&Entry) -> Option<i32>| {
         let mut best: Vec<(i32, &Entry)> = entries.iter().filter_map(|e| Some((rank(e)?, e))).collect();
         best.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.name.len().cmp(&b.1.name.len())).then_with(|| a.1.name.cmp(&b.1.name)));
@@ -348,89 +442,9 @@ fn hit(e: &Entry) -> Hit {
     Hit { name: e.name.clone(), detail, target: e.target.clone(), kind: e.kind, icon: None }
 }
 
-fn index() -> Result<Vec<Entry>> {
-    let mut all = apps()?;
-    for (turkish, english, uri) in SETTINGS {
-        // Searched in both languages, shown in the system language.
-        let (name, other) = if i18n::turkish() { (turkish, english) } else { (english, turkish) };
-        all.push(Entry { key: fold(&format!("{name} {other}")), also: Vec::new(), name: name.to_string(), target: format!("ms-settings:{uri}"), kind: Kind::Setting });
-    }
-    let mut files = 0;
-    for folder in [&FOLDERID_Desktop, &FOLDERID_Documents, &FOLDERID_Downloads, &FOLDERID_Pictures, &FOLDERID_Music, &FOLDERID_Videos] {
-        if let Some(p) = known_folder(folder) {
-            walk(&p, 0, &mut files, &mut all);
-        }
-    }
-    Ok(all)
-}
-
-fn known_folder(id: &windows::core::GUID) -> Option<PathBuf> {
-    unsafe {
-        let p = SHGetKnownFolderPath(id, KF_FLAG_DEFAULT, None).ok()?;
-        let s = p.to_string().ok();
-        windows::Win32::System::Com::CoTaskMemFree(Some(p.0 as _));
-        s.map(PathBuf::from)
-    }
-}
-
-fn walk(dir: &Path, depth: usize, files: &mut usize, all: &mut Vec<Entry>) {
-    let Ok(items) = std::fs::read_dir(dir) else { return };
-    for item in items.flatten() {
-        if *files >= MAX_FILES {
-            return;
-        }
-        let name = item.file_name().to_string_lossy().into_owned();
-        // file_type does not follow links: no loops.
-        let Ok(kind) = item.file_type() else { continue };
-        if skip(&name) || kind.is_symlink() {
-            continue;
-        }
-        let path = item.path();
-        if kind.is_dir() && depth < MAX_DEPTH {
-            walk(&path, depth + 1, files, all);
-        }
-        *files += 1;
-        all.push(Entry { key: fold(&name), also: Vec::new(), name, target: path.display().to_string(), kind: Kind::File });
-    }
-}
-
-fn skip(name: &str) -> bool {
-    name.starts_with(['.', '~', '$']) || matches!(name, "node_modules" | "target" | "__pycache__" | "venv" | "desktop.ini" | "Thumbs.db" | "AppData")
-}
-
-fn apps() -> Result<Vec<Entry>> {
-    unsafe {
-        let folder: IShellItem = SHCreateItemFromParsingName(w!("shell:AppsFolder"), None)?;
-        let list: IEnumShellItems = folder.BindToHandler(None, &BHID_EnumItems)?;
-        let mut all = Vec::new();
-        loop {
-            let mut one = [None];
-            let mut got = 0;
-            if list.Next(&mut one, Some(&mut got)).is_err() || got == 0 {
-                all.extend(own::ALL.map(|o| Entry { key: fold(&o.words()), also: Vec::new(), name: o.name().into(), target: o.target().into(), kind: Kind::App }));
-                return Ok(all);
-            }
-            let Some(item) = one[0].take() else { continue };
-            let text = |kind| -> Option<String> {
-                let p = item.GetDisplayName(kind).ok()?;
-                let s = p.to_string().ok();
-                windows::Win32::System::Com::CoTaskMemFree(Some(p.0 as _));
-                s
-            };
-            let (Some(name), Some(id)) = (text(SIGDN_NORMALDISPLAY), text(SIGDN_PARENTRELATIVEPARSING)) else { continue };
-            // Web shortcuts in the Start menu are not apps.
-            if id.starts_with("http") {
-                continue;
-            }
-            let also = aliases::of(&id, actions::linked(&item).as_deref());
-            all.push(Entry { key: fold(&name), also, name, target: format!("shell:AppsFolder\\{id}"), kind: Kind::App });
-        }
-    }
-}
-
 #[cfg(test)]
 pub fn app_names() -> Vec<(String, String)> {
-    apps().unwrap().into_iter().map(|e| (e.name, e.target)).collect()
+    index::apps().unwrap().into_iter().map(|e| (e.name, e.target)).collect()
 }
 
 pub fn shell_name(target: &str) -> Option<String> {
@@ -448,6 +462,23 @@ pub fn shell_name(target: &str) -> Option<String> {
 
 pub fn shell_icon(target: &str) -> Option<Arc<Pixels>> {
     shell_icon_at(target, 48)
+}
+
+/// Many tests ask for icons at once, on threads that come and go: without this the end of one takes the code of Windows
+/// that reads them away from the others.
+#[cfg(test)]
+fn hold_icons() {
+    static HELD: std::sync::Once = std::sync::Once::new();
+    HELD.call_once(|| {
+        unsafe { windows::Win32::System::Com::CoIncrementMTAUsage() }.unwrap();
+    });
+}
+
+/// For sample data.
+#[cfg(test)]
+pub fn sample_icon(target: &str) -> Option<Arc<Pixels>> {
+    hold_icons();
+    shell_icon(target)
 }
 
 /// Installer package of a store app.
@@ -482,46 +513,28 @@ fn used_path() -> PathBuf {
 }
 
 fn load_used() -> HashMap<String, u32> {
-    let text = std::fs::read_to_string(used_path()).unwrap_or_default();
+    disk::read(&used_path()).map(|t| uses(&t)).unwrap_or_default()
+}
+
+fn uses(text: &str) -> HashMap<String, u32> {
     text.lines().filter_map(|l| l.split_once('\t')).filter_map(|(n, t)| Some((t.to_string(), n.parse().ok()?))).collect()
 }
 
-fn save_used(used: &HashMap<String, u32>) {
+/// Counts that could not be read before are added to the new ones.
+fn save_used(used: &mut HashMap<String, u32>) {
+    for (t, n) in disk::missed(&used_path()).map(|t| uses(&t)).unwrap_or_default() {
+        *used.entry(t).or_insert(0) += n;
+    }
     let text: String = used.iter().map(|(t, n)| format!("{n}\t{t}\n")).collect();
-    crate::sys::write_safely(&used_path(), &text);
+    disk::write(&used_path(), &text);
 }
-
-const SETTINGS: &[(&str, &str, &str)] = &[
-    ("Ekran", "Display", "display"),
-    ("Gece ışığı", "Night light", "nightlight"),
-    ("Ses", "Sound", "sound"),
-    ("Bildirimler", "Notifications", "notifications"),
-    ("Güç ve pil", "Power and battery", "powersleep"),
-    ("Depolama", "Storage", "storagesense"),
-    ("Bluetooth ve cihazlar", "Bluetooth and devices", "bluetooth"),
-    ("Yazıcılar", "Printers", "printers"),
-    ("Fare", "Mouse", "mousetouchpad"),
-    ("Wi-Fi", "Wi-Fi", "network-wifi"),
-    ("VPN", "VPN", "network-vpn"),
-    ("Arka plan", "Background", "personalization-background"),
-    ("Renkler", "Colors", "colors"),
-    ("Görev çubuğu", "Taskbar", "taskbar"),
-    ("Yüklü uygulamalar", "Installed apps", "appsfeatures"),
-    ("Varsayılan uygulamalar", "Default apps", "defaultapps"),
-    ("Başlangıç uygulamaları", "Startup apps", "startupapps"),
-    ("Tarih ve saat", "Date and time", "dateandtime"),
-    ("Dil ve bölge", "Language and region", "regionlanguage"),
-    ("Windows Update", "Windows Update", "windowsupdate"),
-    ("Mikrofon izinleri", "Microphone privacy", "privacy-microphone"),
-    ("Kamera izinleri", "Camera privacy", "privacy-webcam"),
-    ("Sistem hakkında", "About this PC", "about"),
-];
 
 #[cfg(test)]
 mod tests {
     /// Brighter than their transparency allows, edges look jagged.
     #[test]
     fn icon_edges_are_mixed_with_their_transparency() {
+        super::hold_icons();
         for (file, size) in [("explorer.exe", 48), ("explorer.exe", 96), ("regedit.exe", 48), ("System32\\cmd.exe", 64)] {
             let p = super::shell_icon_at(&format!("C:\\Windows\\{file}"), size).unwrap();
             assert!(p.bgra.chunks_exact(4).all(|p| p[..3].iter().all(|c| *c <= p[3])), "{file} {size}");
@@ -568,6 +581,30 @@ mod tests {
     fn prompt() -> Entry {
         let file = format!("{}\\System32\\cmd.exe", crate::sys::windows_dir());
         Entry { also: aliases::of("{1AC14E77}\\cmd.exe", Some(&file)), ..entry("Komut İstemi", Kind::App) }
+    }
+
+    /// Files are listed and icons drawn for seconds after the first search; what is typed meanwhile is answered at once.
+    #[test]
+    fn a_question_does_not_wait_for_icons_and_files() {
+        let (tx, rx) = channel();
+        let (news, heard) = channel();
+        let out = Outbox { tx: news, hwnd: 0 };
+        let own = tx.clone();
+        spawn_single("test-search", move || run(&rx, &own));
+        let next = || heard.recv_timeout(Duration::from_secs(60)).unwrap();
+        tx.send(Cmd::Browse(1, Vec::new(), 48, out.clone())).unwrap();
+        assert!(matches!(next(), News::Catalog { query: 1, .. }));
+        // Broken off: one more list with the icons so far may follow, but not all of them first.
+        tx.send(Cmd::Query(2, "cmd.exe".into(), out.clone())).unwrap();
+        let lists = std::iter::from_fn(|| matches!(next(), News::Catalog { .. }).then_some(())).count();
+        assert!(lists <= 2, "{lists}");
+        // Nothing has that name; it is only sure once the files are there.
+        tx.send(Cmd::Query(3, "qzxjvwyk".into(), out)).unwrap();
+        let last = std::iter::from_fn(|| Some(next())).find_map(|n| match n {
+            News::Hits { query: 3, hits, more: false } => Some(hits.len()),
+            _ => None,
+        });
+        assert_eq!(last, Some(0));
     }
 
     #[test]

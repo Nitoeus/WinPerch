@@ -109,7 +109,7 @@ impl Theme {
         flow::at(Part::Board as usize, self.plain_board())
     }
 
-    /// Thin line around glass bodies and cards; barely there.
+    /// Thin line around glass bodies; barely there.
     pub fn edge(&self) -> Color {
         self.veil.a(0.07)
     }
@@ -173,10 +173,14 @@ pub fn film(name: &str, w: f32, h: f32, shots: usize, a: impl Fn(&mut Gfx), b: i
     }
 }
 
-/// Writes the drawing as BMP into `target/screens` without showing a window.
+/// Writes the drawing as BMP into `target/screens` without showing a window. `WINPERCH_TEST_ONLY=home,controls` draws
+/// only those whose names begin so.
 #[cfg(test)]
 pub fn snapshot(name: &str, w: f32, h: f32, paint: impl FnOnce(&mut Gfx)) {
     const S: f32 = 1.5;
+    if std::env::var("WINPERCH_TEST_ONLY").is_ok_and(|only| !only.split(',').any(|o| name.starts_with(o))) {
+        return;
+    }
     let (pw, ph) = ((w * S) as u32, (h * S) as u32);
     let mut px = pixels(pw, ph, S, paint);
     // The glass is translucent: a sloped colour stands in for the desktop beneath it.

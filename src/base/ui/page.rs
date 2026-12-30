@@ -4,6 +4,7 @@
 use crate::checks::{self, DONE, OPEN};
 use crate::blocks::Blocks;
 use crate::gfx::{Color, Gfx, Rect};
+use crate::letters;
 use std::ops::Range;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 
@@ -254,11 +255,11 @@ impl Page {
     }
 
     fn before(&self, at: usize) -> usize {
-        self.text[..at].char_indices().next_back().map_or(0, |(i, _)| i)
+        letters::before(&self.text, at)
     }
 
     fn after(&self, at: usize) -> usize {
-        self.text[at..].chars().next().map_or(at, |c| at + c.len_utf8())
+        letters::after(&self.text, at)
     }
 
     fn last_word(&self) -> usize {

@@ -522,27 +522,6 @@ impl Gfx {
         }
     }
 
-    /// Triangle with soft corners; `dir` 1 points right, -1 left.
-    pub fn triangle(&self, r: Rect, dir: f32, c: Color) {
-        let draw = || -> Result<()> {
-            unsafe {
-                let path = self.factory.CreatePathGeometry()?;
-                let sink = path.Open()?;
-                let (mid, half) = (r.x + r.w / 2.0, r.w / 2.0 * dir);
-                sink.SetSegmentFlags(D2D1_PATH_SEGMENT_FORCE_ROUND_LINE_JOIN);
-                sink.BeginFigure(Vector2 { x: mid - half, y: r.y }, D2D1_FIGURE_BEGIN_FILLED);
-                sink.AddLine(Vector2 { x: mid + half, y: r.y + r.h / 2.0 });
-                sink.AddLine(Vector2 { x: mid - half, y: r.y + r.h });
-                sink.EndFigure(D2D1_FIGURE_END_CLOSED);
-                sink.Close()?;
-                self.ctx.FillGeometry(&path, self.paint(c), None);
-                self.ctx.DrawGeometry(&path, self.paint(c), 2.0, None);
-            }
-            Ok(())
-        };
-        let _ = draw();
-    }
-
     /// Filled with a top-to-bottom gradient between two colours.
     pub fn fade(&self, r: Rect, radius: f32, top: Color, bottom: Color) {
         let draw = || -> Result<()> {
@@ -740,27 +719,33 @@ impl Gfx {
         if let Some(t) = self.fonts.get(&f) {
             return Ok(t.clone());
         }
-        let family: PCWSTR = match f {
-            Font { icon: true, .. } => w!("Segoe Fluent Icons"),
-            Font { size10: 200.., .. } => w!("Segoe UI Variable Display"),
-            _ => w!("Segoe UI Variable Text"),
-        };
-        unsafe {
-            let t = self.write.CreateTextFormat(family, None, DWRITE_FONT_WEIGHT(f.weight), DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, f.size10 as f32 / 10.0, w!(""))?;
-            t.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
-            t.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER)?;
-            t.SetTextAlignment(match f.align {
-                Align::Left => DWRITE_TEXT_ALIGNMENT_LEADING,
-                Align::Center => DWRITE_TEXT_ALIGNMENT_CENTER,
-                Align::Right => DWRITE_TEXT_ALIGNMENT_TRAILING,
-            })?;
-            if !f.icon {
-                let dots = self.write.CreateEllipsisTrimmingSign(&t)?;
-                t.SetTrimming(&DWRITE_TRIMMING { granularity: DWRITE_TRIMMING_GRANULARITY_CHARACTER, ..Default::default() }, &dots)?;
-            }
-            self.fonts.insert(f, t.clone());
-            Ok(t)
+        let t = text_format(&self.write, f)?;
+        self.fonts.insert(f, t.clone());
+        Ok(t)
+    }
+}
+
+/// How a line of text in this font is written.
+pub fn text_format(write: &IDWriteFactory, f: Font) -> Result<IDWriteTextFormat> {
+    let family: PCWSTR = match f {
+        Font { icon: true, .. } => w!("Segoe Fluent Icons"),
+        Font { size10: 200.., .. } => w!("Segoe UI Variable Display"),
+        _ => w!("Segoe UI Variable Text"),
+    };
+    unsafe {
+        let t = write.CreateTextFormat(family, None, DWRITE_FONT_WEIGHT(f.weight), DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, f.size10 as f32 / 10.0, w!(""))?;
+        t.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
+        t.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER)?;
+        t.SetTextAlignment(match f.align {
+            Align::Left => DWRITE_TEXT_ALIGNMENT_LEADING,
+            Align::Center => DWRITE_TEXT_ALIGNMENT_CENTER,
+            Align::Right => DWRITE_TEXT_ALIGNMENT_TRAILING,
+        })?;
+        if !f.icon {
+            let dots = write.CreateEllipsisTrimmingSign(&t)?;
+            t.SetTrimming(&DWRITE_TRIMMING { granularity: DWRITE_TRIMMING_GRANULARITY_CHARACTER, ..Default::default() }, &dots)?;
         }
+        Ok(t)
     }
 }
 

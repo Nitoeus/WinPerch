@@ -46,7 +46,7 @@ impl Module for Background {
         g.icon(if open { '\u{E70D}' } else { '\u{E70E}' }, r, 120, t.ink);
     }
 
-    fn label(&self, _: &Facts) -> String {
+    fn label(&self, _: &Facts, _: f32) -> String {
         i18n::t("dock.modules.background.background_apps").into()
     }
 

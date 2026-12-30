@@ -1,6 +1,7 @@
 //! A single line of typed text with a caret: clicking puts the caret between letters, the arrow keys move it.
 
 use crate::gfx::{Color, Font, Gfx, Rect};
+use crate::letters;
 use std::cell::Cell;
 use std::ops::Deref;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
@@ -52,11 +53,11 @@ impl Input {
     }
 
     fn before(&self) -> usize {
-        self.text[..self.at].char_indices().last().map_or(0, |(i, _)| i)
+        letters::before(&self.text, self.at)
     }
 
     fn after(&self) -> usize {
-        self.text[self.at..].chars().next().map_or(self.at, |c| self.at + c.len_utf8())
+        letters::after(&self.text, self.at)
     }
 
     /// Start of the word to the left, or of the next one to the right.
@@ -91,6 +92,13 @@ impl Input {
         self.at = nearest(&self.text, x, |s| g.width(s, font));
     }
 
+    /// What can be typed here; shown while nothing is, a little away from the caret.
+    pub fn hint(&self, g: &mut Gfx, text: &str, line: Rect, font: Font, ink: Color) {
+        if self.text.is_empty() {
+            g.text(text, Rect::new(line.x + 5.0, line.y, line.w - 5.0, line.h), font, ink);
+        }
+    }
+
     /// Draws the text and, if `caret` has a colour, the caret. The place of the caret is always in view.
     pub fn draw(&self, g: &mut Gfx, line: Rect, font: Font, ink: Color, caret: Option<Color>) {
         let (all, here) = (g.width(&self.text, font), g.width(&self.text[..self.at], font));
@@ -118,7 +126,8 @@ fn scrolled(now: f32, all: f32, caret: f32, room: f32) -> f32 {
 /// The gap between letters closest to `x`.
 fn nearest(text: &str, x: f32, mut width: impl FnMut(&str) -> f32) -> usize {
     let mut last = (0, 0.0);
-    for i in text.char_indices().map(|(i, _)| i).skip(1).chain([text.len()]) {
+    while last.0 < text.len() {
+        let i = letters::after(text, last.0);
         let w = width(&text[..i]);
         if w >= x {
             return if x - last.1 < w - x { last.0 } else { i };

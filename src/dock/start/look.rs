@@ -1,7 +1,8 @@
 //! User-specific look of the start menu; kept in `settings.txt`. New option: a row in the `ROWS` or `SWITCHES`
 //! table and a method where it is used.
 
-use super::{HEADING, PAD};
+use super::layout::PAD;
+use super::stack::HEADING;
 use crate::{i18n, sys};
 
 pub struct Row {
@@ -46,18 +47,22 @@ pub fn switch_name(i: usize) -> &'static str {
 pub struct Look {
     pub picks: [usize; ROWS.len()],
     pub on: [bool; SWITCHES.len()],
+    /// Widest inside that fits the screen; not a choice.
+    pub most: f32,
 }
 
 impl Default for Look {
     fn default() -> Self {
-        Self { picks: ROWS.map(|r| r.first), on: [true; SWITCHES.len()] }
+        Self { picks: ROWS.map(|r| r.first), on: [true; SWITCHES.len()], most: f32::MAX }
     }
 }
 
 impl Look {
-    pub fn load() -> Self {
+    /// `screen`: width of the screen it opens on.
+    pub fn load(screen: f32) -> Self {
         let first = Self::default();
         Self {
+            most: (screen - 2.0 * PAD - 16.0).max(NARROWEST),
             picks: std::array::from_fn(|i| sys::number(ROWS[i].key).map(|v| v as usize).filter(|v| *v < ROWS[i].choices.len()).unwrap_or(first.picks[i])),
             on: std::array::from_fn(|i| sys::number(SWITCHES[i].0) != Some(0)),
         }
@@ -78,7 +83,7 @@ impl Look {
 
     /// Icon in the grid.
     pub fn side(&self) -> f32 {
-        [24.0, 32.0, 44.0][self.picks[0]]
+        [24.0, 36.0, 48.0][self.picks[0]]
     }
 
     /// Icon in a list.
@@ -98,8 +103,13 @@ impl Look {
         [38.0, 44.0, 52.0][self.picks[0]]
     }
 
+    /// Item with a single line of text.
+    pub fn row(&self) -> f32 {
+        [34.0, 38.0, 46.0][self.picks[0]]
+    }
+
     pub fn inner(&self) -> f32 {
-        [460.0, 552.0, 736.0][self.picks[1]]
+        self.most.min([460.0, 552.0, 736.0][self.picks[1]])
     }
 
     pub fn width(&self) -> f32 {
@@ -148,8 +158,10 @@ impl Look {
     }
 }
 
-const BODIES: [f32; 3] = [276.0, USUAL, TALLEST];
-pub const USUAL: f32 = 412.0;
-pub const TALLEST: f32 = 460.0;
+const BODIES: [f32; 3] = [258.0, USUAL, TALLEST];
+pub const USUAL: f32 = 394.0;
+pub const TALLEST: f32 = 442.0;
+/// The buttons at the bottom need this much.
+const NARROWEST: f32 = 380.0;
 /// However short the screen, one row of large icons fits.
 pub const LEAST: f32 = 2.0 * HEADING + 100.0;

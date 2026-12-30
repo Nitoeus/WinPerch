@@ -59,9 +59,12 @@ impl Page for Calendar {
         true
     }
 
-    fn scroll(&self, app: &mut App, up: bool) -> bool {
-        app.turn_month(if up { -1 } else { 1 });
+    fn wheel(&self, _: &Scene) -> bool {
         true
+    }
+
+    fn scroll(&self, app: &mut App, up: bool) {
+        app.turn_month(if up { -1 } else { 1 });
     }
 }
 
@@ -181,8 +184,10 @@ fn calendar(g: &mut Gfx, s: &Scene) {
             g.stroke(dot, 7.0, 1.5, t.dim);
         }
         let due = task.due.unwrap_or(0);
-        g.text(&format!("{:02}:{:02}", due.rem_euclid(DAY) / 3600, due.rem_euclid(3600) / 60), Rect::new(r.x + 32.0, r.y, 40.0, r.h), TINY, if !task.done && due <= sys::now() { t.late } else { s.accent() });
-        g.text(&task.text, Rect::new(r.x + 72.0, r.y, r.w - 80.0, r.h), SMALL, if task.done { t.dim } else { t.ink });
+        let time = sys::time_text(due.rem_euclid(DAY) / 60);
+        let w = g.width(&time, TINY).max(32.0) + 8.0;
+        g.text(&time, Rect::new(r.x + 32.0, r.y, w, r.h), TINY, if !task.done && due <= sys::now() { t.late } else { s.accent() });
+        g.text(&task.text, Rect::new(r.x + 32.0 + w, r.y, r.w - 40.0 - w, r.h), SMALL, if task.done { t.dim } else { t.ink });
     }
     if n > AGENDA_ROWS {
         let more = n - AGENDA_ROWS;

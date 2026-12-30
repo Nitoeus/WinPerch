@@ -22,6 +22,16 @@ const PAUSE: Duration = Duration::from_millis(250);
 const TRIES: u32 = 5;
 const FORGET: Duration = Duration::from_secs(60);
 
+/// Can a window be touched?
+#[derive(PartialEq)]
+enum May {
+    Now,
+    /// The previous request has not landed yet.
+    Later,
+    /// It keeps taking its height back.
+    Not,
+}
+
 #[derive(Default)]
 pub struct Fit {
     asked: HashMap<isize, (Instant, u32)>,
@@ -45,19 +55,21 @@ fn grown(r: RECT, screen: RECT, old: &[i32], limit: i32) -> Option<i32> {
 }
 
 impl Fit {
-    /// Can this window be touched now?
-    fn may(&mut self, h: isize, now: Instant) -> bool {
+    fn may(&mut self, h: isize, now: Instant) -> May {
         let (last, n) = self.asked.get(&h).copied().unwrap_or((now, 0));
         let since = now.duration_since(last);
         let n = if since > FORGET || (n < TRIES && since > 20 * PAUSE) { 0 } else { n };
-        if n > 0 && (since < PAUSE || n >= TRIES) {
-            return false;
+        if n >= TRIES {
+            return May::Not;
+        }
+        if n > 0 && since < PAUSE {
+            return May::Later;
         }
         self.asked.insert(h, (now, n + 1));
-        true
+        May::Now
     }
 
-    /// `limit`: lowest line windows may reach. True if the window still overflows.
+    /// `limit`: lowest line windows may reach. True if the window overflows: check again shortly.
     pub fn one(&mut self, h: HWND, monitor: HMONITOR, screen: RECT, limit: i32) -> bool {
         self.size(h, monitor, screen, |r, zoomed| new_bottom(r, screen, limit, zoomed))
     }
@@ -69,7 +81,7 @@ impl Fit {
         }
     }
 
-    /// `bottom`: new bottom edge of a maximised or snapped window, None to leave it. True if it had to change.
+    /// `bottom`: new bottom edge of a maximised or snapped window, None to leave it. True if it has to change and may.
     fn size(&mut self, h: HWND, monitor: HMONITOR, screen: RECT, bottom: impl Fn(RECT, bool) -> Option<i32>) -> bool {
         unsafe {
             let zoomed = IsZoomed(h).as_bool();
@@ -87,10 +99,11 @@ impl Fit {
                 return false;
             }
             let Some(bottom) = bottom(r, zoomed) else { return false };
-            if self.may(h.0 as isize, Instant::now()) {
+            let may = self.may(h.0 as isize, Instant::now());
+            if may == May::Now {
                 let _ = SetWindowPos(h, None, 0, 0, r.right - r.left, bottom - r.top, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_ASYNCWINDOWPOS);
             }
-            true
+            may != May::Not
         }
     }
 
@@ -149,10 +162,13 @@ mod tests {
     #[test]
     fn a_stubborn_window_is_left_alone() {
         let (mut f, t) = (Fit::default(), Instant::now());
-        let tries = (0..300).filter(|i| f.may(1, t + Duration::from_millis(100 * i))).count();
-        assert_eq!(tries, TRIES as usize);
-        assert!(f.may(1, t + Duration::from_secs(120)));
-        assert!(f.may(2, t));
+        let all: Vec<May> = (0..300).map(|i| f.may(1, t + Duration::from_millis(100 * i))).collect();
+        assert_eq!(all.iter().filter(|m| **m == May::Now).count(), TRIES as usize);
+        // Then nobody has to look again.
+        let end = all.iter().position(|m| *m == May::Not).unwrap();
+        assert!(end < 20 && all[end..].iter().all(|m| *m == May::Not));
+        assert!(f.may(1, t + Duration::from_secs(120)) == May::Now);
+        assert!(f.may(2, t) == May::Now);
     }
 
     /// A real maximised window shrinks, then grows back. Runs on its own hidden desktop.
@@ -207,7 +223,8 @@ mod tests {
                 Fit::default().grow(screen.handle, s, &[limit], limit + 30);
                 turn();
                 assert_eq!(rect(big).bottom, limit + 30 + edge);
-                assert!((rect(free), rect(game)) == (loose, s));                assert!(Fit::default().all(screen.handle, s, s.bottom));
+                assert!((rect(free), rect(game)) == (loose, s));
+                assert!(Fit::default().all(screen.handle, s, s.bottom));
                 turn();
                 assert_eq!(rect(big), was);
                 for h in [big, free, game] {

@@ -105,7 +105,7 @@ impl App {
                     s.volume.map(|(level, muted)| News::Volume { level, muted }),
                     Some(News::Mic(s.mic_muted)),
                     Some(News::Brightness(s.brightness)),
-                    Some(News::Radios { wifi: s.wifi, bluetooth: s.bluetooth }),
+                    Some(News::Radios { wifi: s.wifi, network: s.network.clone(), bluetooth: s.bluetooth }),
                     Some(News::Counts([(badges::BELL.to_string(), s.unread_notes)].into())),
                     Some(News::Clips(s.clips.clone())),
                     Some(News::Timer(s.timer)),
@@ -153,9 +153,14 @@ impl App {
                 self.in_pictures(true);
                 match done {
                     Ok(Some(s)) => {
+                        let copied = s.copied;
                         self.scene.shot = Some(s);
-                        // It is on the clipboard and saved; the page does not come over a game.
-                        if !self.covered() {
+                        if !copied {
+                            // What was copied before is still there: pasting would give the wrong thing.
+                            let title = i18n::t("perch.news.saved_not_copied").into();
+                            self.popup(Popup { icon: '\u{E783}', title, level: None, track: false, ms: 3500, target: Some(Goal::Page(View::Shot)) });
+                        } else if !self.covered() {
+                            // It is on the clipboard and saved; the page does not come over a game.
                             self.open_page(View::Shot);
                             self.hold = HOLD;
                         }
@@ -168,8 +173,7 @@ impl App {
                 self.in_pictures(true);
                 match done {
                     Ok(Some(c)) => {
-                        let title = i18n::tf("perch.news.colour_copied", &[("colour", &picker::code(c))]);
-                        self.popup(Popup { icon: '\u{E790}', title, level: None, track: false, ms: 2500, target: None });
+                        self.popup(Popup { icon: '\u{E790}', title: c.words(), level: None, track: false, ms: 2500, target: None });
                     }
                     Ok(None) => {}
                     Err(()) => self.say('\u{E783}', i18n::t("perch.news.couldnt_take_the_picture")),
@@ -193,8 +197,14 @@ impl App {
                     self.popup(Popup { icon, title, level: None, track: false, ms: 3500, target: Some(Goal::Page(View::Convert)) });
                 }
             }
-            News::Brightness(b) => self.scene.brightness = b,
-            News::Radios { wifi, bluetooth } => {
+            // A slider that is being moved knows better.
+            News::Brightness(b) => {
+                if self.drag != Some(Act::Brightness) {
+                    self.scene.brightness = b;
+                }
+            }
+            News::Radios { wifi, network, bluetooth } => {
+                self.scene.network = network;
                 let old = (std::mem::replace(&mut self.scene.wifi, wifi), std::mem::replace(&mut self.scene.bluetooth, bluetooth));
                 if !options::on(Opt::SayRadio) {
                     return;
@@ -210,15 +220,7 @@ impl App {
                     _ => {}
                 }
             }
-            News::Hits { query, hits } => {
-                if query == self.query_id && self.scene.view == View::Search {
-                    let resized = hits.len() != self.scene.hits.len();
-                    self.scene.hits = hits;
-                    if resized {
-                        self.animate();
-                    }
-                }
-            }
+            News::Hits { query, hits, more } => self.found(query, hits, more),
         }
     }
 
@@ -231,11 +233,15 @@ impl App {
             return;
         }
         let percent = i18n::tf("common.percent", &[("n", &n.percent)]);
+        if n.plugged {
+            self.waiting.retain(|p| p.icon != BATTERY);
+        }
         if n.plugged != o.plugged {
             let text = if n.plugged { i18n::t("perch.news.charging") } else { i18n::t("perch.news.on_battery") };
-            self.say('\u{E945}', &format!("{text} · {percent}"));
+            self.say(BATTERY, &format!("{text} · {percent}"));
         } else if !n.plugged && n.percent <= LOW_BATTERY && o.percent > LOW_BATTERY {
-            self.say('\u{E945}', &format!("{} · {percent}", i18n::t("perch.news.battery_low")));
+            let title = format!("{} · {percent}", i18n::t("perch.news.battery_low"));
+            self.popup(Popup { icon: BATTERY, title, level: None, track: false, ms: SUMMARY_MS, target: None });
         }
         self.dirty = true;
     }

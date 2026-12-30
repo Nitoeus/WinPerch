@@ -110,7 +110,7 @@ pub fn now() -> Option<Arc<Rates>> {
     {
         return Some(rates.clone());
     }
-    let rates = Arc::new(Rates::read(&std::fs::read_to_string(file()).ok()?)?);
+    let rates = Arc::new(Rates::read(&crate::disk::read(&file())?)?);
     s.seen = Some((at, rates.clone()));
     Some(rates)
 }
@@ -164,12 +164,7 @@ pub fn refresh(done: impl FnOnce() + Send + 'static) {
 }
 
 fn save(rates: &Rates) {
-    // Each process writes a file of its own first; they may download at the same time.
-    let half = file().with_extension(format!("{}.tmp", std::process::id()));
-    if let Err(e) = std::fs::write(&half, rates.written()).and_then(|_| std::fs::rename(&half, file())) {
-        log::line(&format!("could not save the exchange rates: {e}"));
-        let _ = std::fs::remove_file(&half);
-    }
+    crate::disk::write(&file(), &rates.written());
 }
 
 fn download() -> Result<Rates, String> {

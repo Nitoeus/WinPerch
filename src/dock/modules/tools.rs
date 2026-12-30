@@ -8,9 +8,7 @@ use crate::own::{self, Own};
 use std::sync::Arc;
 
 const BY: usize = 3;
-/// Narrower than the other panels: there is little in it.
-const WIDTH: f32 = 300.0;
-const CELL_W: f32 = (WIDTH - 2.0 * PAD) / BY as f32;
+const CELL_W: f32 = INNER / BY as f32;
 const CELL_H: f32 = 69.0;
 const ICON: f32 = 32.0;
 /// Enough for the icon on a screen at 200%.
@@ -34,7 +32,7 @@ impl Module for Tools {
         g.icon('\u{E74C}', r, 150, t.ink);
     }
 
-    fn label(&self, _: &Facts) -> String {
+    fn label(&self, _: &Facts, _: f32) -> String {
         i18n::t("dock.modules.tools.apps").into()
     }
 
@@ -45,7 +43,7 @@ impl Module for Tools {
     }
 
     fn size(&self, _: &Facts) -> (f32, f32) {
-        (WIDTH, 2.0 * PAD + HEAD + own::ALL.len().div_ceil(BY) as f32 * CELL_H - 4.0)
+        (W, 2.0 * PAD + HEAD + own::ALL.len().div_ceil(BY) as f32 * CELL_H - 4.0)
     }
 
     fn parts(&self, _: &Facts, p: Rect) -> Vec<(Rect, Hit)> {

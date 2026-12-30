@@ -5,7 +5,7 @@ use crate::alarms::{self, Alarm};
 use crate::gfx::{Align, Font, Gfx, Rect};
 use crate::measure::{R_MEDIUM, SMALL, STRONG};
 use crate::own::Own;
-use crate::plate;
+use crate::{disk, plate};
 use std::time::Duration;
 use view::{CANVAS_W, TOP};
 use windows::Win32::Media::Audio::{PlaySoundW, SND_ASYNC, SND_FILENAME, SND_LOOP, SND_NODEFAULT};
@@ -15,6 +15,8 @@ use windows::core::HSTRING;
 const SOUND: Duration = Duration::from_secs(60);
 /// In a full-screen game there is nothing to click to silence it.
 const SHORT: Duration = Duration::from_secs(20);
+/// The file could not be read: how long until the next try.
+const AGAIN_MS: u32 = 5000;
 pub(super) const SIZE: (f32, f32) = (340.0, 104.0);
 const LABEL: Font = Font::new(120, 500);
 
@@ -51,7 +53,10 @@ impl App {
     /// The clock changed them, or the perch has just started.
     pub(super) fn read_alarms(&mut self) {
         if self.side.is_none() {
-            self.alarms = alarms::load(&file());
+            // Those known before stay if they cannot be read right now.
+            if let Some(all) = alarms::load(&file()) {
+                self.alarms = all;
+            }
             self.look_at_alarms();
         }
     }
@@ -61,20 +66,12 @@ impl App {
         if self.side.is_some() {
             return;
         }
-        // One at a time: the next waits for the answer to this one.
-        if self.scene.ringing.is_none()
-            && let Some((alarm, missed)) = alarms::take_due(&mut self.alarms, sys::now())
+        if disk::stuck(&file())
+            && let Some(all) = alarms::load(&file())
         {
-            self.keep_alarms();
-            let until = (!missed).then(|| Instant::now() + if self.full || self.off { SHORT } else { SOUND });
-            if until.is_some() {
-                sound(true);
-            }
-            if self.off {
-                others::pass(self.hwnd, News::Say { icon: '\u{E823}', title: title(&alarm, missed), ms: REMINDER_MS, target: None });
-            }
-            self.scene.ringing = Some(Ringing { alarm, missed, until });
+            self.alarms = all;
         }
+        self.ring_alarms();
         if let Some(r) = &mut self.scene.ringing {
             if r.until.take_if(|u| *u <= Instant::now()).is_some() {
                 sound(false);
@@ -82,21 +79,47 @@ impl App {
             if self.off && r.until.is_none() {
                 self.scene.ringing = None;
             } else if self.free() && !self.alarm_shown() {
-                self.stop_timer(T_POPUP);
-                self.scene.popup = None;
+                self.set_bubble_aside();
                 self.show(View::Popup);
             }
             return self.timer(T_ALARM, 1000);
         }
         match alarms::next(&self.alarms) {
+            _ if disk::stuck(&file()) => self.timer(T_ALARM, AGAIN_MS),
             // At most a minute per step: corrects itself after sleep or a clock change.
             Some(a) => self.timer(T_ALARM, ((a.next - sys::now()).clamp(0, 60) * 1000).max(500) as u32),
             None => self.stop_timer(T_ALARM),
         }
     }
 
-    fn keep_alarms(&self) {
-        alarms::save(&file(), &self.alarms, Own::Clock.class());
+    /// One sounds at a time. One whose sound has ended holds nothing back: it is told again after those that ring.
+    fn ring_alarms(&mut self) {
+        let now = sys::now();
+        let sounds = self.scene.ringing.as_ref().is_some_and(|r| r.until.is_some());
+        if !sounds && alarms::next(&self.alarms).is_some_and(|a| a.next <= now) {
+            let mut late = Vec::new();
+            let due = alarms::change(&file(), &mut self.alarms, Own::Clock.class(), |all| {
+                std::iter::from_fn(|| alarms::take_due(all, now)).find_map(|(a, missed)| if missed { late.push(a); None } else { Some(a) })
+            });
+            self.unheard.extend(late);
+            if let Some(alarm) = due {
+                self.unheard.extend(self.scene.ringing.take().map(|r| r.alarm));
+                sound(true);
+                self.tell_alarm(Ringing { alarm, missed: false, until: Some(Instant::now() + if self.full || self.off { SHORT } else { SOUND }) });
+            }
+        }
+        if self.scene.ringing.is_none() && !self.unheard.is_empty() {
+            let alarm = self.unheard.remove(0);
+            self.tell_alarm(Ringing { alarm, missed: true, until: None });
+        }
+    }
+
+    fn tell_alarm(&mut self, r: Ringing) {
+        if self.off {
+            others::pass(self.hwnd, News::Say { icon: '\u{E823}', title: title(&r.alarm, r.missed), ms: REMINDER_MS, target: None });
+        }
+        self.scene.ringing = Some(r);
+        self.dirty = true;
     }
 
     pub(super) fn alarm_shown(&self) -> bool {
@@ -107,8 +130,7 @@ impl App {
         let Some(r) = self.scene.ringing.take() else { return };
         sound(false);
         if again {
-            alarms::snooze(&mut self.alarms, r.alarm.id, sys::now());
-            self.keep_alarms();
+            alarms::change(&file(), &mut self.alarms, Own::Clock.class(), |all| alarms::snooze(all, r.alarm.id, sys::now()));
         }
         self.show(self.base);
         self.look_at_alarms();
@@ -194,13 +216,15 @@ mod tests {
             let mut app = App::with(hwnd, None, Outbox { tx, hwnd: hwnd.0 as isize }, news, wires);
             let now = sys::now();
             let due = |id, late: i64| Alarm { id, at: 450, days: 0, on: true, next: now - late, name: format!("a{id}") };
-            alarms::save(&file(), &[due(1, 1), due(2, 0), due(3, 7200)], w!("WinPerch.Nobody"));
-            // In a game it sounds, but the bubble waits.
+            alarms::change(&file(), &mut Vec::new(), w!("WinPerch.Nobody"), |all| all.extend([due(1, 1), due(2, 0), due(3, 7200)]));
+            // In a game it sounds, but the bubble waits. One too late to ring does not keep it from that.
             (app.full, app.scene.view, app.base) = (true, View::Hidden, View::Hidden);
             app.on_message(WM_ALARMS, WPARAM(0), LPARAM(0));
-            // The oldest first: that one is too late to ring.
-            assert!(app.scene.ringing.as_ref().is_some_and(|r| r.missed && r.alarm.id == 3) && !app.alarm_shown());
+            let rings = |app: &App| app.scene.ringing.as_ref().map(|r| (r.alarm.id, r.missed, r.until.is_some()));
+            assert!(rings(&app) == Some((1, false, true)) && !app.alarm_shown());
+            // A reminder on the screen comes back after the alarms.
             (app.full, app.scene.view, app.base) = (false, View::Rest, View::Rest);
+            app.popup(Popup { icon: ' ', title: "reminder".into(), level: None, track: false, ms: REMINDER_MS, target: None });
             app.on_message(WM_TIMER, WPARAM(T_ALARM), LPARAM(0));
             assert!(app.alarm_shown());
             let click = |app: &mut App, act: Act| {
@@ -208,20 +232,31 @@ mod tests {
                 let (x, y) = (((r.x + 9.0) * app.scale) as i32, ((r.y + 9.0) * app.scale) as i32);
                 app.on_message(WM_LBUTTONDOWN, WPARAM(0), LPARAM((x | y << 16) as isize));
             };
-            click(&mut app, Act::StopAlarm);
-            // The next one was waiting; it is put off for five minutes.
-            assert!(app.scene.ringing.as_ref().is_some_and(|r| !r.missed && r.alarm.id == 1 && r.until.is_some()));
-            app.on_message(WM_TIMER, WPARAM(T_ALARM), LPARAM(0));
-            // A volume bubble does not push it away.
+            // A volume bubble does not push it away. It is put off for five minutes; the next one was waiting.
             app.say(' ', "x");
             assert!(app.alarm_shown());
             click(&mut app, Act::Snooze);
-            assert_eq!(app.scene.ringing.as_ref().map(|r| r.alarm.id), Some(2));
+            assert_eq!(rings(&app), Some((2, false, true)));
             app.on_message(WM_TIMER, WPARAM(T_ALARM), LPARAM(0));
+            // Nobody answers. When its sound has ended the next one rings all the same.
+            app.scene.ringing.as_mut().unwrap().until = Some(Instant::now());
+            alarms::change(&file(), &mut Vec::new(), w!("WinPerch.Nobody"), |all| all.push(due(4, 0)));
+            app.on_message(WM_ALARMS, WPARAM(0), LPARAM(0));
+            assert_eq!(rings(&app), Some((2, false, false)));
+            app.on_message(WM_TIMER, WPARAM(T_ALARM), LPARAM(0));
+            assert_eq!(rings(&app), Some((4, false, true)));
+            // Those nobody heard are told one after another.
+            for id in [3, 2] {
+                click(&mut app, Act::StopAlarm);
+                assert_eq!(rings(&app), Some((id, true, false)));
+                app.on_message(WM_TIMER, WPARAM(T_ALARM), LPARAM(0));
+            }
             click(&mut app, Act::StopAlarm);
             assert!(app.scene.ringing.is_none() && app.scene.view == View::Rest);
-            let kept = alarms::load(&file());
-            assert_eq!(kept.iter().map(|a| a.on).collect::<Vec<_>>(), [true, false, false]);
+            app.on_timer(T_WAIT);
+            assert_eq!(app.scene.popup.as_ref().map(|p| p.title.as_str()), Some("reminder"));
+            let kept = alarms::load(&file()).unwrap();
+            assert_eq!(kept.iter().map(|a| a.on).collect::<Vec<_>>(), [true, false, false, false]);
             assert!((299..=305).contains(&(kept[0].next - now)));
             std::fs::remove_file(file()).unwrap();
             // Its end belongs to a real perch: tray icon, conversions.

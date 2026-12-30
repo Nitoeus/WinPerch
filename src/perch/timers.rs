@@ -1,6 +1,7 @@
 //! Timers: clock, progress, reminders and the chime.
 
 use super::*;
+use crate::disk;
 
 /// Tests keep away from the notes of the user.
 pub(super) fn notes_dir() -> std::path::PathBuf {
@@ -17,7 +18,7 @@ impl App {
             T_OPEN => {
                 self.stop_timer(T_OPEN);
                 if matches!(self.scene.view, View::Rest | View::Slim | View::Popup) && self.cursor_inside() {
-                    let v = self.first_page();
+                    let v = self.page_under_cursor();
                     self.show(v);
                 }
             }
@@ -49,6 +50,7 @@ impl App {
             T_PROGRESS => self.dirty = true,
             T_DUE => self.ring(),
             T_ALARM => self.look_at_alarms(),
+            T_WAIT => self.tell_waiting(),
             T_WAVE => self.play_preview(),
             T_TIMER => {
                 // Windows timers fire late and stop during sleep: seconds are counted from the clock.
@@ -71,9 +73,7 @@ impl App {
                 self.stop_timer(T_LAYOUT);
                 self.lay_out();
                 self.scene.top = 0;
-                if self.side.is_none() {
-                    let _ = self.bright_tx.send(brightness::Cmd::Find);
-                }
+                let _ = self.bright_tx.send(brightness::Cmd::Find);
                 self.options_changed();
             }
             _ => {}
@@ -83,12 +83,9 @@ impl App {
     /// Shows due reminders and sets the clock for the next one. The main perch keeps the order.
     pub(super) fn ring(&mut self) {
         if self.side.is_some() {
-            self.stop_timer(T_DUE);
-            if let Some(p) = self.late.take() {
-                self.popup(p);
-            }
-            return;
+            return self.stop_timer(T_DUE);
         }
+        self.read_missed();
         let now = sys::now();
         let resting = (self.off || self.free()) && !self.reminding();
         if let Some(i) = self.scene.tasks.iter().position(|t| !t.done && !t.rang && t.due.is_some_and(|d| d <= now)) {
@@ -103,9 +100,9 @@ impl App {
                 return self.timer(T_DUE, 2000);
             }
             self.scene.tasks[i].rang = true;
-            tasks::save(&self.scene.tasks);
-            others::pass(self.hwnd, News::Tasks(self.scene.tasks.clone()));
             let title = self.scene.tasks[i].text.clone();
+            tasks::save(&mut self.scene.tasks);
+            others::pass(self.hwnd, News::Tasks(self.scene.tasks.clone()));
             self.announce('\u{EA8F}', title, REMINDER_MS, Some(Goal::Page(View::Tasks)));
         } else if let Some(r) = reminders::next(&self.reminders).filter(|r| r.due <= now) {
             if self.beeped < r.due {
@@ -128,22 +125,34 @@ impl App {
         }
         let next = [tasks::next_due(&self.scene.tasks), reminders::next(&self.reminders).map(|r| r.due)].into_iter().flatten().min();
         match next {
-            // At most an hour per step: corrects itself after sleep or a clock change.
-            Some(d) => self.timer(T_DUE, ((d - now).clamp(0, 3600) * 1000).max(500) as u32),
+            _ if disk::stuck(&tasks::path()) || disk::stuck(&reminders::path(&notes_dir())) => self.timer(T_DUE, 5000),
+            // At most a minute per step: corrects itself after sleep or a clock change.
+            Some(d) => self.timer(T_DUE, ((d - now).clamp(0, 60) * 1000).max(500) as u32),
             None => self.stop_timer(T_DUE),
+        }
+    }
+
+    /// Files that could not be read before are looked at again.
+    fn read_missed(&mut self) {
+        if disk::stuck(&tasks::path()) && tasks::join_missed(&mut self.scene.tasks) {
+            others::pass(self.hwnd, News::Tasks(self.scene.tasks.clone()));
+            self.dirty = true;
+        }
+        if disk::stuck(&reminders::path(&notes_dir()))
+            && let Some(all) = reminders::load(&notes_dir())
+        {
+            self.reminders = all;
         }
     }
 
     /// The notes changed them, or the perch has just started.
     pub(super) fn read_reminders(&mut self) {
         if self.side.is_none() {
-            self.reminders = reminders::load(&notes_dir());
+            if let Some(all) = reminders::load(&notes_dir()) {
+                self.reminders = all;
+            }
             self.ring();
         }
-    }
-
-    pub(super) fn reminding(&self) -> bool {
-        self.alarm_shown() || self.scene.view == View::Popup && self.scene.popup.as_ref().is_some_and(|p| matches!(p.ms, REMINDER_MS | SUMMARY_MS))
     }
 }
 
@@ -175,7 +184,7 @@ mod tests {
                 reminders::put(&dir, note, Some(due));
             }
             let shown = |app: &App| app.scene.popup.as_ref().map(|p| (p.title.clone(), p.target));
-            let left = || reminders::load(&dir).iter().map(|r| r.note).collect::<Vec<_>>();
+            let left = || reminders::load(&dir).unwrap().iter().map(|r| r.note).collect::<Vec<_>>();
             app.on_message(reminders::WM_REMINDERS, WPARAM(0), LPARAM(0));
             assert_eq!(shown(&app), Some((i18n::tf("perch.timers.missed", &[("name", &"Kira")]), Some(Goal::Note(6)))));
             assert_eq!(left(), [7, 5, 8]);

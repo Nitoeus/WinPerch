@@ -32,6 +32,8 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 [CustomMessages]
 turkish.AutoStart=Windows ile başlat
 english.AutoStart=Start with Windows
+turkish.StillOpen=WinPerch'te kaydedilmemiş bir iş açık. Kaydedin ya da kapatın, sonra yeniden deneyin.
+english.StillOpen=Something unsaved is still open in WinPerch. Save or close it, then try again.
 
 [Tasks]
 Name: "autostart"; Description: "{cm:AutoStart}"
@@ -57,17 +59,36 @@ Filename: "{app}\winperch.exe"; Description: "{cm:LaunchProgram,WinPerch}"; Flag
 Filename: "{app}\winperch.exe"; Flags: nowait skipifnotsilent
 
 [UninstallRun]
-; A clean exit brings the Windows taskbar back.
-Filename: "{app}\winperch.exe"; Parameters: "--quit"; RunOnceId: "StopApp"
 Filename: "{app}\winperch.exe"; Parameters: "--withdraw-defaults"; RunOnceId: "WithdrawDefaults"
 
 [Code]
-// On update the running copy is closed cleanly first.
-function PrepareToInstall(var NeedsRestart: Boolean): String;
+// Closes the running copy cleanly. False if something unsaved stays open: then WinPerch stays open too.
+function Closed(Exe: String): Boolean;
 var
   Code: Integer;
 begin
-  if FileExists(ExpandConstant('{app}\winperch.exe')) then
-    Exec(ExpandConstant('{app}\winperch.exe'), '--quit', '', SW_HIDE, ewWaitUntilTerminated, Code);
+  Result := not Exec(Exe, '--quit', '', SW_HIDE, ewWaitUntilTerminated, Code) or (Code = 0);
+end;
+
+// On update the new program closes the old one: before 1.4.0 it did not wait for what is unsaved.
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+begin
   Result := '';
+  if FileExists(ExpandConstant('{app}\winperch.exe')) then
+  begin
+    ExtractTemporaryFile('winperch.exe');
+    if not Closed(ExpandConstant('{tmp}\winperch.exe')) then
+      Result := CustomMessage('StillOpen');
+  end;
+end;
+
+// A clean exit brings the Windows taskbar back. While something unsaved is open nothing is removed.
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+begin
+  if CurUninstallStep = usUninstall then
+    if not Closed(ExpandConstant('{app}\winperch.exe')) then
+    begin
+      SuppressibleMsgBox(CustomMessage('StillOpen'), mbError, MB_OK, IDOK);
+      Abort;
+    end;
 end;

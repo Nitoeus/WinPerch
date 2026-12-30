@@ -4,13 +4,13 @@ use crate::flow::blend;
 use crate::glide::{self, CROSS, HOVER_IN, HOVER_OUT, spot};
 use crate::gfx::{Align, Color, Gfx, Rect};
 use crate::options::{self, Opt};
-use crate::measure::{R_MEDIUM, R_SMALL, SMALL, TINY};
+use crate::measure::{R_SMALL, SMALL, TINY};
 use crate::theme::Theme;
 
 const BLACK: Color = Color::hex(0x000000);
 
-/// A card: lighter than the glass, with a barely visible line around it. On a light background it also casts a faint
-/// shadow, so it stands out even on pure white.
+/// A card: lighter than the glass, and nothing else. On a light background it also casts a faint shadow, so it stands
+/// out even on pure white. Only what stands on the desktop has a line around it.
 pub fn card(g: &Gfx, t: &Theme, r: Rect, radius: f32) {
     if t.light {
         for (d, dark) in [(2.0, 0.018), (1.0, 0.035)] {
@@ -19,7 +19,6 @@ pub fn card(g: &Gfx, t: &Theme, r: Rect, radius: f32) {
         }
     }
     g.fill(r, radius, t.board());
-    g.edge(r, radius, 0.0, t.edge());
 }
 
 /// A card, or the same place filled with a colour while it is on.
@@ -30,12 +29,22 @@ pub fn filled(g: &Gfx, t: &Theme, r: Rect, radius: f32, on: Option<Color>) {
     }
 }
 
-/// Ground of the chosen one among several: a tab, a row, an option. What is switched on is filled with the accent instead.
-pub fn chosen(g: &Gfx, t: &Theme, r: Rect, radius: f32) {
-    g.fill(r, radius, t.accent().a(if t.light { 0.16 } else { 0.24 }));
+/// Laid under the chosen one among several and under what is switched on.
+pub fn tint(t: &Theme) -> Color {
+    t.accent().a(if t.light { 0.16 } else { 0.24 })
 }
 
-/// The same for a group the choice moves within: the ground slides from the old one to the new. `group`: its name.
+/// Ground of the chosen one among several: a tab, a row, an option.
+pub fn chosen(g: &Gfx, t: &Theme, r: Rect, radius: f32) {
+    g.fill(r, radius, tint(t));
+}
+
+/// Ground of what is open: the tab of the page, the button of the panel above it.
+pub fn opened(g: &Gfx, t: &Theme, r: Rect, radius: f32) {
+    g.fill(r, radius, t.veil.a(if t.light { 0.07 } else { 0.11 }));
+}
+
+/// The same as `chosen` for a group the choice moves within: the ground slides from the old one to the new. `group`: its name.
 pub fn chosen_of(g: &Gfx, t: &Theme, group: impl std::hash::Hash, r: Rect, radius: f32) {
     chosen(g, t, glide::place(("chosen", group), r), radius);
 }
@@ -44,8 +53,7 @@ pub fn chosen_of(g: &Gfx, t: &Theme, group: impl std::hash::Hash, r: Rect, radiu
 pub fn hover(g: &Gfx, t: &Theme, r: Rect, radius: f32, over: bool) {
     let k = glide::on(("hover", spot(r)), over, if over { HOVER_IN } else { HOVER_OUT });
     if k > 0.0 {
-        let c = t.hover();
-        g.fill(r, radius, c.a(c.3 * k));
+        g.fill(r, radius, t.hover().a(k));
     }
 }
 
@@ -85,22 +93,6 @@ pub fn button(g: &mut Gfx, t: &Theme, r: Rect, name: &str, over: bool) {
     g.fill(r, R_SMALL, t.veil.a(if t.light { 0.06 } else { 0.08 }));
     hover(g, t, r, R_SMALL, over);
     g.text(name, r, SMALL.align(Align::Center), t.ink);
-}
-
-/// A big button with an icon over its name: filled while on. `there` is false for what this computer lacks.
-pub fn tile(g: &mut Gfx, t: &Theme, r: Rect, (icon, name): (char, &str), on: bool, over: bool, there: bool) {
-    let k = glide::on(("tile", spot(r)), on, CROSS);
-    if k < 1.0 {
-        card(g, t, r, R_MEDIUM);
-    }
-    if k > 0.0 {
-        g.fill(r, R_MEDIUM, t.accent().a(k));
-    }
-    hover(g, t, r, R_MEDIUM, over);
-    let ink = blend(if there { t.ink } else { t.dim.a(0.5) }, t.surface, k);
-    let top = r.y + (r.h - 43.0) / 2.0;
-    g.icon(icon, Rect::new(r.x, top, r.w, 22.0), 170, ink);
-    g.text(name, Rect::new(r.x + 2.0, top + 27.0, r.w - 4.0, 16.0), TINY.align(Align::Center), ink);
 }
 
 /// Thin line and round knob; `v`: 0..1.

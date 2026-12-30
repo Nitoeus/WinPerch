@@ -14,15 +14,18 @@ pub struct Pen {
     /// The mouse is selecting.
     held: bool,
     last_click: Option<(Instant, (f32, f32))>,
+    /// The last text to be pasted was longer than there is room for.
+    pub too_long: bool,
 }
 
 impl Pen {
     pub fn new(hwnd: HWND, page: Page) -> Self {
-        Self { hwnd, page, held: false, last_click: None }
+        Self { hwnd, page, held: false, last_click: None, too_long: false }
     }
 
     /// True if the text changed.
     pub fn key(&mut self, g: &mut Gfx, key: VIRTUAL_KEY, ctrl: bool, shift: bool) -> bool {
+        self.too_long = false;
         match key {
             VK_A if ctrl => self.page.select_all(),
             VK_C if ctrl => _ = self.copy(),
@@ -55,7 +58,10 @@ impl Pen {
     }
 
     fn paste(&mut self) -> bool {
-        clips::take_text(self.hwnd.0 as isize).is_some_and(|text| self.page.write(&text))
+        let Some(text) = clips::take_text(self.hwnd.0 as isize) else { return false };
+        let done = self.page.write(&text);
+        self.too_long = !done && !text.trim().is_empty();
+        done
     }
 
     /// True if a box was ticked.
@@ -115,8 +121,4 @@ impl Pen {
         };
         (did, 0)
     }
-}
-
-pub fn down(key: VIRTUAL_KEY) -> bool {
-    unsafe { GetKeyState(key.0 as i32) < 0 }
 }

@@ -2,9 +2,9 @@
 
 use super::store::{Desk, Note};
 use super::view::{self, Small, Tab};
-use super::pen::down;
 use super::writing::{T_SAVE, Writing};
 use super::{WM_ALL, WM_CHANGED, WM_JOTTED, open_board, with};
+use crate::keys::{self, down};
 use crate::reminders::WM_REMINDERS;
 use crate::theme::Theme;
 use crate::tools::frame::{self, Frame, WM_MOUSELEAVE};
@@ -128,7 +128,7 @@ impl Program for Sticky {
 
     fn frame(&mut self) {
         let writing = self.frame.active;
-        let s = Small { size: self.frame.size, hover: self.hover, active: self.over || writing, writing, top: self.note(|_, d| d.top).unwrap_or(false), failed: self.writing.failed, due: self.writing.due().map(|d| tasks::label(d, sys::now())) };
+        let s = Small { size: self.frame.size, hover: self.hover, active: self.over || writing, writing, top: self.note(|_, d| d.top).unwrap_or(false), trouble: self.writing.trouble(), due: self.writing.due().map(|d| tasks::label(d, sys::now())) };
         let page = &mut self.writing.page;
         self.frame.paint(|g, t, _| view::draw_sticky(g, t, &s, page));
     }
@@ -174,7 +174,7 @@ impl Program for Sticky {
             }
             WM_KEYDOWN => {
                 if let Some(g) = &mut self.frame.gfx {
-                    self.writing.key(g, VIRTUAL_KEY(wp.0 as u16), down(VK_CONTROL), down(VK_SHIFT));
+                    self.writing.key(g, VIRTUAL_KEY(wp.0 as u16), keys::ctrl(), down(VK_SHIFT));
                 }
                 self.look();
             }
@@ -201,6 +201,7 @@ impl Program for Sticky {
                 open_board(lp.0 as u64);
             }
             WM_CLOSE => self.close(),
+            WM_QUERYENDSESSION => _ = self.writing.save(),
             WM_TIMER if wp.0 == T_SAVE => {
                 self.writing.save();
                 self.frame.dirty = true;

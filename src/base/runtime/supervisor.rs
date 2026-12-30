@@ -7,7 +7,7 @@ use std::os::windows::io::AsRawHandle;
 use std::process::{Child, Command};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
-use windows::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError, HANDLE, LPARAM, WAIT_OBJECT_0, WPARAM};
+use windows::Win32::Foundation::{CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, HANDLE, LPARAM, WAIT_OBJECT_0, WPARAM};
 use windows::Win32::System::Threading::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{PCWSTR, w};
@@ -68,27 +68,32 @@ pub fn run() {
     }
 }
 
-/// Closes a running WinPerch and its programs cleanly; the installer and uninstaller use this.
-pub fn quit() {
-    let until = Instant::now() + Duration::from_secs(8);
-    own::close_all();
+/// Closes a running WinPerch and its programs cleanly; the installer and uninstaller use this. False if it stays open:
+/// a program holds something the user does not want to lose. The perch and the dock go last, so they stay then too.
+pub fn quit() -> bool {
+    if !own::close_all() {
+        return false;
+    }
     unsafe {
         if let Ok(h) = FindWindowW(perch::CLASS, None) {
             let _ = PostMessageW(Some(h), WM_CLOSE, WPARAM(0), LPARAM(0));
         }
-        while Instant::now() < until {
-            match OpenMutexW(SYNCHRONIZATION_SYNCHRONIZE, false, MUTEX) {
-                Ok(m) => drop(windows::Win32::Foundation::CloseHandle(m)),
-                Err(_) => break,
-            }
-            std::thread::sleep(Duration::from_millis(50));
-        }
     }
-    // A drawing that is not saved asks first; the exe cannot be replaced before it closes.
-    while own::any_open() && Instant::now() < until {
+    let until = Instant::now() + Duration::from_secs(8);
+    while running() {
+        if Instant::now() > until {
+            log::line("WinPerch did not close when it was asked to");
+            return false;
+        }
         std::thread::sleep(Duration::from_millis(50));
     }
     taskbar::restore();
+    true
+}
+
+/// Is there a supervisor? It ends last.
+fn running() -> bool {
+    unsafe { OpenMutexW(SYNCHRONIZATION_SYNCHRONIZE, false, MUTEX) }.map(|m| unsafe { CloseHandle(m) }).is_ok()
 }
 
 fn launch(args: &[&str]) -> Option<Child> {

@@ -3,7 +3,7 @@
 
 use crate::image::{self, Pixels};
 use crate::service::{News, Outbox, spawn};
-use crate::{kept, keys, log};
+use crate::{kept, keys, log, packed};
 use std::sync::Arc;
 use std::sync::mpsc::Receiver;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -18,6 +18,8 @@ use windows::core::{Result, w};
 pub const MAX: usize = 30;
 const MAX_PICTURES: usize = 8;
 const MAX_BYTES: usize = 1 << 20;
+/// Longest text written into one of our windows; those may take in less.
+const MAX_TYPED: usize = 32 << 20;
 const MAX_PNG: usize = 32 << 20;
 /// Box the thumbnail fits in.
 const LOOK: (u32, u32) = (168, 108);
@@ -55,7 +57,7 @@ impl PartialEq for Picture {
 
 impl Picture {
     pub fn new(png: Vec<u8>) -> Result<Arc<Self>> {
-        let (w, h, look) = image::thumbnail(&png, LOOK)?;
+        let (w, h, look) = packed::thumbnail(&png, LOOK)?;
         Ok(Arc::new(Self { w, h, png, look }))
     }
 }
@@ -133,7 +135,7 @@ impl Found {
         let png = match self {
             Found::Text(t) => return Some(What::Text(t)),
             Found::Png(p) => Ok(p),
-            Found::Pixels(w, h, px) => image::encode_png(w, h, &px),
+            Found::Pixels(w, h, px) => packed::encode_png(w, h, &px),
         };
         png.and_then(Picture::new).inspect_err(|e| log::line(&format!("could not read the copied picture: {e}"))).ok().map(What::Picture)
     }
@@ -208,7 +210,7 @@ fn formats(what: &What) -> Vec<Format> {
     match what {
         What::Text(t) => vec![text(t)],
         What::Picture(p) => {
-            let plain = image::decode(&p.png).map(|(w, h, px)| picture(w, h, &px));
+            let plain = packed::decode(&p.png).map(|(w, h, px)| picture(w, h, &px));
             [(png_format(), p.png.clone())].into_iter().chain(plain).collect()
         }
     }
@@ -236,9 +238,14 @@ pub fn give(owner: isize, all: &[Format]) -> bool {
 
 /// Text on the clipboard.
 pub fn take_text(owner: isize) -> Option<String> {
-    let raw = opened(owner, || unsafe { bytes(UNICODE_TEXT, MAX_BYTES) })??;
+    let raw = opened(owner, || unsafe { bytes(UNICODE_TEXT, MAX_TYPED) })??;
     let wide: Vec<u16> = raw.chunks_exact(2).map(|b| u16::from_le_bytes([b[0], b[1]])).take_while(|c| *c != 0).collect();
     Some(String::from_utf16_lossy(&wide))
+}
+
+/// The first line of the text on the clipboard, for a box that holds one line.
+pub fn take_line(owner: isize) -> Option<String> {
+    take_text(owner).map(|t| t.lines().next().unwrap_or("").into())
 }
 
 /// Picture on the clipboard: its size and opaque pixels.
@@ -248,7 +255,7 @@ pub fn take_picture(owner: isize) -> Option<(u32, u32, Vec<u8>)> {
         png.map(Found::Png).or_else(|| image::pixels_of(HBITMAP(GetClipboardData(BITMAP).ok()?.0)).map(|(w, h, px)| Found::Pixels(w, h, px)))
     })??;
     match found {
-        Found::Png(p) => image::decode(&p).ok(),
+        Found::Png(p) => packed::decode(&p).ok(),
         Found::Pixels(w, h, px) => Some((w, h, px)),
         Found::Text(_) => None,
     }
@@ -355,7 +362,7 @@ pub mod tests {
             let _ = RoInitialize(RO_INIT_MULTITHREADED);
         }
         let px = [colour[0], colour[1], colour[2], 0].repeat((w * h) as usize);
-        Clip { id: stamp(), pinned: false, what: What::Picture(Picture::new(image::encode_png(w, h, &px).unwrap()).unwrap()) }
+        Clip { id: stamp(), pinned: false, what: What::Picture(Picture::new(packed::encode_png(w, h, &px).unwrap()).unwrap()) }
     }
 
     fn texts(all: &[Clip]) -> Vec<&str> {

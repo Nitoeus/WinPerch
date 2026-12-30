@@ -75,7 +75,7 @@ impl Module for Desktops {
         }
     }
 
-    fn label(&self, _: &Facts) -> String {
+    fn label(&self, _: &Facts, _: f32) -> String {
         self.title(self.state.now)
     }
 

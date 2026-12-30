@@ -2,6 +2,23 @@
 
 use super::*;
 
+/// Esc pressed while another program has the keyboard.
+#[derive(Default)]
+pub(super) struct Esc {
+    /// This press came here as a key: it has been answered.
+    pub heard: bool,
+}
+
+impl Esc {
+    /// Is this a press that nobody here has heard of? `state`: of the key, as `GetAsyncKeyState` tells it. `ours`: the
+    /// dock has the keyboard, the press comes as a key.
+    fn pressed(&mut self, state: i16, ours: bool) -> bool {
+        let new = state != 0 && !ours && !self.heard;
+        self.heard &= state < 0;
+        new
+    }
+}
+
 impl Dock {
     /// Opens the panel, switches to another or closes it.
     pub(super) fn open_panel(&mut self, sheet: Option<usize>) {
@@ -19,8 +36,7 @@ impl Dock {
             self.come_from(self.scene.button(i));
             self.close_menu(false);
             self.close_preview();
-            // The dock does not take focus; only this timer catches clicks outside while a panel is open.
-            self.timer(T_PANEL, 60);
+            self.watch_outside();
         } else {
             self.stop_timer(T_PANEL);
         }
@@ -105,20 +121,86 @@ impl Dock {
 
     pub(super) fn slide(&mut self, x: f32) {
         let Some((i, hit)) = self.sliding() else { return };
-        let Some(v) = self.layout().items.iter().find(|(_, i)| *i == Item::Panel(hit)).map(|(r, _)| theme::part(*r, x)) else { return };
+        let Some(v) = self.layout().items.iter().find(|(_, i)| *i == Item::Panel(hit)).map(|(r, _)| theme::part(tile::held(*r), x)) else { return };
         self.scene.modules[i].slide(hit, v, &mut self.scene.facts);
         self.dirty = true;
     }
 
+    /// The dock does not take focus; only this timer catches clicks and Esc elsewhere while something is open.
+    pub(super) fn watch_outside(&mut self) {
+        // What was pressed before does not count.
+        popup::clicks();
+        self.esc.heard = unsafe { GetAsyncKeyState(VK_ESCAPE.0 as i32) } < 0;
+        self.timer(T_PANEL, 60);
+    }
+
     pub(super) fn check_panel(&mut self) {
         unsafe {
-            let held = |k: VIRTUAL_KEY| GetAsyncKeyState(k.0 as i32) < 0;
+            let esc = self.esc.pressed(GetAsyncKeyState(VK_ESCAPE.0 as i32), GetForegroundWindow() == self.hwnd);
             let mut p = POINT::default();
             let _ = GetCursorPos(&mut p);
-            if held(VK_ESCAPE) || ((held(VK_LBUTTON) || held(VK_RBUTTON)) && WindowFromPoint(p) != self.hwnd) {
+            // A slider that is held may be dragged out of the panel.
+            let clicked = popup::clicks() && GetCapture() != self.hwnd && WindowFromPoint(p) != self.hwnd;
+            if esc || clicked {
                 self.open_panel(None);
                 self.close_menu(false);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn one_press_of_esc_closes_one_thing() {
+        const DOWN: i16 = i16::MIN;
+        let mut e = Esc::default();
+        // Pressed elsewhere: held, or let go again before anyone looked.
+        assert!(!e.pressed(0, false) && e.pressed(DOWN, false) && e.pressed(1, false));
+        // With the keyboard here it comes as a key, which may not have been read yet.
+        assert!(!e.pressed(DOWN, true));
+        // The key gave the keyboard away: the finger is still on it.
+        e.heard = true;
+        assert!(!e.pressed(DOWN | 1, false) && !e.pressed(DOWN, false) && !e.pressed(0, false));
+        assert!(e.pressed(DOWN, false));
+        // A quick tap, over before the look.
+        e.heard = true;
+        assert!(!e.pressed(1, false) && e.pressed(1, false));
+    }
+
+    /// Counts the rows it is asked to move.
+    struct Counts(std::rc::Rc<std::cell::Cell<i64>>);
+
+    impl modules::Module for Counts {
+        fn name(&self) -> &'static str {
+            "counts"
+        }
+        fn button(&self, _: &mut Gfx, _: &theme::Theme, _: Rect, _: &Facts, _: bool) {}
+        fn label(&self, _: &Facts, _: f32) -> String {
+            String::new()
+        }
+        fn scroll(&mut self, by: i64, _: Option<Hit>, _: &Facts) -> bool {
+            self.0.set(self.0.get() + by);
+            true
+        }
+    }
+
+    #[test]
+    fn small_turns_of_the_wheel_add_up_to_a_row() {
+        let ((audio, heard), (tx, news)) = (channel(), channel());
+        let mut d = Dock::with(HWND::default(), None, Outbox { tx, hwnd: 0 }, news, Wires { audio, ..Wires::unheard() });
+        let rows = std::rc::Rc::new(std::cell::Cell::new(0));
+        d.scene.modules = vec![Box::new(Counts(rows.clone()))];
+        d.scene.sheet = Some(0);
+        let mut turn = |by: i16| {
+            d.on_message(WM_MOUSEWHEEL, WPARAM((by as u16 as usize) << 16), LPARAM(0));
+            rows.get()
+        };
+        assert_eq!((0..11).map(|_| turn(10)).last(), Some(0));
+        assert_eq!((turn(10), turn(-240)), (-1, 1));
+        // Not even the smallest turn over a panel changes the volume.
+        assert!(heard.try_recv().is_err());
     }
 }

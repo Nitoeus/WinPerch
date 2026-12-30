@@ -45,12 +45,12 @@ impl Module for Clock {
     }
 
     fn button(&self, g: &mut Gfx, t: &Theme, r: Rect, _: &Facts, _: bool) {
-        let (font, mid) = (Font::new(120, 400).align(Align::Center), r.y + r.h / 2.0);
-        g.text(&sys::clock(), Rect::new(r.x, mid - 16.0, r.w, 16.0), font, t.ink);
-        g.text(&sys::short_date(), Rect::new(r.x, mid, r.w, 16.0), font, t.dim);
+        let mid = r.y + r.h / 2.0;
+        g.text(&sys::clock(), Rect::new(r.x, mid - 16.0, r.w, 16.0), CAPTION.align(Align::Center), t.ink);
+        g.text(&sys::short_date(), Rect::new(r.x, mid, r.w, 16.0), SMALL.align(Align::Center), t.dim);
     }
 
-    fn label(&self, _: &Facts) -> String {
+    fn label(&self, _: &Facts, _: f32) -> String {
         i18n::t("dock.modules.clock.calendar").into()
     }
 

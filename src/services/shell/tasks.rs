@@ -1,8 +1,7 @@
 //! To-dos and reminders. Time is read from the text: "çay 5 dk", "yarın 9:30 dişçi".
 
 use crate::search::fold;
-use crate::i18n;
-use crate::sys;
+use crate::{disk, i18n, sys};
 use std::path::PathBuf;
 
 const MIN: i64 = 60;
@@ -23,14 +22,27 @@ pub struct Task {
 }
 
 pub fn load() -> Vec<Task> {
-    std::fs::read_to_string(path()).unwrap_or_default().lines().filter_map(from_line).collect()
+    lines(&disk::read(&path()).unwrap_or_default())
 }
 
-pub fn save(all: &[Task]) {
-    sys::write_safely(&path(), &all.iter().map(to_line).collect::<String>());
+pub fn save(all: &mut Vec<Task>) {
+    join_missed(all);
+    disk::write(&path(), &all.iter().map(to_line).collect::<String>());
 }
 
-fn path() -> PathBuf {
+/// Tasks that could not be read before join the others. True if they can be by now.
+pub fn join_missed(all: &mut Vec<Task>) -> bool {
+    let Some(text) = disk::missed(&path()) else { return false };
+    all.extend(lines(&text));
+    sort(all);
+    true
+}
+
+fn lines(text: &str) -> Vec<Task> {
+    text.lines().filter_map(from_line).collect()
+}
+
+pub fn path() -> PathBuf {
     crate::log::dir().join("tasks.txt")
 }
 
@@ -54,62 +66,85 @@ pub fn next_due(all: &[Task]) -> Option<i64> {
     all.iter().filter(|t| !t.done && !t.rang).filter_map(|t| t.due).min()
 }
 
+/// What a word tells about the time.
+#[derive(Clone, Copy, PartialEq)]
+enum Tells {
+    /// Nothing: it stays in the text.
+    Nothing,
+    /// How long: "5 dk".
+    Span,
+    /// The day or the hour.
+    Point,
+}
+
 /// Splits text into task text and time.
 pub fn parse(input: &str, now: i64) -> Task {
     let words: Vec<&str> = input.split_whitespace().collect();
     // Suffixes such as "18:30'da" must not break the time.
     let keys: Vec<String> = words.iter().map(|w| fold(w.split(['\'', '’']).next().unwrap_or("")).trim_end_matches([',', '.']).to_string()).collect();
-    let mut used = vec![false; words.len()];
+    let key = |i: usize| keys.get(i).map_or("", String::as_str);
+    // "9.30" alone may be a price or a version; beside a day it is a time.
+    let has_day = (0..keys.len()).any(|i| day_name(key(i), now).is_some() || date(key(i), key(i + 1), now).is_some());
+    let mut tells = vec![Tells::Nothing; words.len()];
     let (mut after, mut day, mut clock) = (None, None, None);
     let mut dated = false;
     // "cuma 25 Ara": both name the same day.
     let same = |a: i64, b: i64| (a - b) % 7 == 0;
     let mut i = 0;
     while i < keys.len() {
-        let key = keys[i].as_str();
-        let next = keys.get(i + 1).map(String::as_str).unwrap_or("");
-        let mut took = 0;
-        if let Some(sec) = key.parse::<i64>().ok().filter(|n| (1..10_000).contains(n)).zip(unit(next)).map(|(n, u)| n * u) {
+        let (here, next) = (key(i), key(i + 1));
+        let mut took = (0, Tells::Point);
+        if let Some(sec) = here.parse::<i64>().ok().filter(|n| (1..10_000).contains(n)).zip(unit(next)).map(|(n, u)| n * u) {
             after = Some(after.unwrap_or(0) + sec);
-            took = 2;
-        } else if let Some(sec) = joined_amount(key) {
+            took = (2, Tells::Span);
+        } else if let Some(sec) = joined_amount(here) {
             after = Some(after.unwrap_or(0) + sec);
-            took = 1;
-        } else if matches!(key, "saat" | "at") && clock.is_none() {
-            let hour = || next.parse::<i64>().ok().filter(|h| (0..24).contains(h)).map(|h| h * HOUR);
-            clock = clock_time(&next.replace('.', ":")).or_else(hour);
-            took = if clock.is_some() { 2 } else { 0 };
-        } else if let Some(t) = clock_time(key).filter(|_| clock.is_none()) {
-            clock = Some(t);
-            took = 1;
-        } else if let Some(d) = date(key, next, now).filter(|d| !dated && day.is_none_or(|n| same(*d, n))) {
+            took = (1, Tells::Span);
+        } else if let Some((at, n)) = hour(here, next, key(i + 2), has_day || words[i].contains(['\'', '’'])).filter(|_| clock.is_none()) {
+            clock = Some(at);
+            took.0 = n;
+        } else if let Some(d) = date(here, next, now).filter(|d| !dated && day.is_none_or(|n| same(*d, n))) {
             (day, dated) = (Some(d), true);
-            took = 2;
-        } else if let Some(d) = day_name(key, now).filter(|d| day.is_none_or(|n| dated && same(*d, n))) {
+            took.0 = 2;
+        } else if let Some(d) = day_name(here, now).filter(|d| day.is_none_or(|n| dated && same(*d, n))) {
             day.get_or_insert(d);
-            took = 1;
+            took.0 = 1;
         }
-        used[i..i + took].fill(true);
-        i += took.max(1);
+        tells[i..i + took.0].fill(took.1);
+        i += took.0.max(1);
     }
     // "5 dk sonra", "in 5 min": words tied to the time must not stay in the text.
+    let mut tied = false;
     for i in 0..keys.len() {
-        let near = |j: usize| used.get(j).copied().unwrap_or(false);
-        if after.is_some() && ((matches!(keys[i].as_str(), "sonra" | "icinde") && i > 0 && near(i - 1)) || (keys[i] == "in" && near(i + 1))) {
-            used[i] = true;
+        let near = |j: usize| tells.get(j) == Some(&Tells::Span);
+        if matches!(key(i), "sonra" | "icinde") && i > 0 && near(i - 1) || key(i) == "in" && near(i + 1) {
+            (tells[i], tied) = (Tells::Span, true);
         }
     }
+    // "3 gün sonra 15:00": both together tell when. Otherwise one of them does and the other is part of the text:
+    // "yarın 15:00 1 saat toplantı", "5 dk sonra 18:00 treni".
+    let together = day.is_none() && after.is_some_and(|sec| sec % DAY == 0);
+    let text = match after {
+        Some(_) if together || (day, clock) == (None, None) => Tells::Nothing,
+        Some(_) if tied => {
+            (day, clock) = (None, None);
+            Tells::Point
+        }
+        _ => {
+            after = None;
+            Tells::Span
+        }
+    };
     let today = now - now.rem_euclid(DAY);
     let due = match (after, day, clock) {
-        // "3 gün sonra 15:00"
-        (Some(sec), _, Some(c)) if sec % DAY == 0 => Some(today + sec + c),
+        (Some(sec), _, Some(c)) => Some(today + sec + c),
         (Some(sec), _, _) => Some(now + sec),
         (None, Some(0), None) => Some([MORNING, EVENING].into_iter().map(|c| today + c).find(|at| *at > now).unwrap_or(now + HOUR)),
         (None, Some(d), c) => Some(today + d * DAY + c.unwrap_or(MORNING)),
         (None, None, Some(c)) => Some(if today + c > now { today + c } else { today + DAY + c }),
         _ => None,
     };
-    let left: Vec<&str> = words.iter().zip(&used).filter(|(_, u)| !**u).map(|(w, _)| *w).collect();
+    let left: Vec<&str> = words.iter().zip(&tells).filter(|(_, t)| matches!(**t, Tells::Nothing) || **t == text).map(|(w, _)| *w).collect();
     let text = if left.is_empty() { i18n::t("shell.tasks.reminder").to_string() } else { left.join(" ") };
     // A past time was written on purpose: it stays overdue in the list and does not ring.
     Task { text, due, done: false, rang: due.is_some_and(|d| d <= now) }
@@ -130,6 +165,32 @@ fn joined_amount(word: &str) -> Option<i64> {
     let at = word.find(|c: char| !c.is_ascii_digit())?;
     let n: i64 = word[..at].parse().ok().filter(|n| (1..10_000).contains(n))?;
     unit(&word[at..]).map(|u| n * u)
+}
+
+/// The hour these words begin with, and how many of them it takes: "saat 9", "18:30", "5:30 pm", "15.30".
+/// `sure`: something else already says that a time is meant.
+fn hour(here: &str, next: &str, third: &str, sure: bool) -> Option<(i64, usize)> {
+    let half = |w: &str| Some(w.replace('.', "")).filter(|w| matches!(w.as_str(), "am" | "pm"));
+    // A word and, if there is one, the half of the day after it.
+    let read = |w: &str, after: &str| {
+        let with = half(after).and_then(|h| clock_time(&(w.replace('.', ":") + &h)));
+        with.map(|t| (t, 2)).or_else(|| Some((clock_time(w)?, 1)))
+    };
+    if matches!(here, "saat" | "at") {
+        let plain = || next.parse::<i64>().ok().filter(|h| (0..24).contains(h)).map(|h| (h * HOUR, 1));
+        return read(&next.replace('.', ":"), third).or_else(plain).map(|(t, n)| (t, n + 1));
+    }
+    read(here, next).or_else(|| {
+        let (h, m) = here.split_once('.')?;
+        let time = m.len() == 2 && (sure || h.len() == 2) && !measured(next);
+        time.then(|| clock_time(&here.replace('.', ":"))).flatten().map(|t| (t, 1))
+    })
+}
+
+/// Is this what a price or an amount is counted in?
+fn measured(word: &str) -> bool {
+    const UNITS: [&str; 26] = ["tl", "lira", "kurus", "euro", "eur", "usd", "dolar", "dollar", "dollars", "₺", "€", "$", "kg", "gr", "g", "km", "m", "cm", "mm", "lt", "l", "litre", "ml", "gb", "mb", "%"];
+    UNITS.contains(&word)
 }
 
 /// "18:30", "6pm", "9:15am"
@@ -203,7 +264,7 @@ pub fn label(due: i64, now: i64) -> String {
         let n = (left + MIN - 1) / MIN;
         return if left <= MIN { i18n::tf("common.n_sec", &[("n", &left)]) } else { i18n::tf("common.n_min", &[("n", &n)]) };
     }
-    let clock = format!("{:02}:{:02}", due.rem_euclid(DAY) / HOUR, due.rem_euclid(HOUR) / MIN);
+    let clock = sys::time_text(due.rem_euclid(DAY) / MIN);
     match due.div_euclid(DAY) - now.div_euclid(DAY) {
         0 => clock,
         1 => format!("{} {clock}", i18n::t("shell.tasks.tomorrow")),
@@ -249,7 +310,22 @@ mod tests {
             ("salı 25 Ara fatura", "25 Ara fatura", Some(6 * DAY + MORNING)),
             ("süt al 16 Ara", "süt al", Some(EVENING)),
             ("bugün süt al", "süt al", Some(EVENING)),
+            // The day and the hour win over how long it takes.
+            ("yarın 15:00 1 saat toplantı", "1 saat toplantı", Some(DAY + 15 * HOUR)),
+            ("cuma 2 gün izin", "2 gün izin", Some(2 * DAY + MORNING)),
+            ("18:00 yemek 30 dk pişsin", "yemek 30 dk pişsin", Some(18 * HOUR)),
+            ("5 dk sonra 18:00 treni", "18:00 treni", Some(14 * HOUR + 5 * MIN)),
+            // The half of the day in a word of its own, and hours with a dot.
+            ("call mum 5:30 pm", "call mum", Some(17 * HOUR + 30 * MIN)),
+            ("gym 6 pm", "gym", Some(18 * HOUR)),
+            ("tomorrow at 9 a.m. dentist", "dentist", Some(DAY + 9 * HOUR)),
+            ("ilaç saat 21.15", "ilaç", Some(21 * HOUR + 15 * MIN)),
+            ("yarın 15.30", "", Some(DAY + 15 * HOUR + 30 * MIN)),
+            ("9.30 dişçi yarın", "dişçi", Some(DAY + 9 * HOUR + 30 * MIN)),
+            ("toplantı 9.30'da", "toplantı", Some(DAY + 9 * HOUR + 30 * MIN)),
+            ("toplantı 15.30", "toplantı", Some(15 * HOUR + 30 * MIN)),
         ] {
+            let text = if text.is_empty() { i18n::t("shell.tasks.reminder") } else { text };
             assert_eq!(due(input), (text.to_string(), at), "{input}");
         }
     }
@@ -270,7 +346,7 @@ mod tests {
 
     #[test]
     fn plain_text_stays_untouched() {
-        for s in ["süt al", "3 ekmek al", "31 şubat şakası", "40 ara", "25:80 filmi izle", "saat tamircisi", "bundan sonra erken yat", "99999999999999999999 dk"] {
+        for s in ["süt al", "3 ekmek al", "31 şubat şakası", "40 ara", "25:80 filmi izle", "saat tamircisi", "bundan sonra erken yat", "99999999999999999999 dk", "12.50 TL öde", "2.10 sürümünü kur"] {
             assert_eq!(due(s), (s.to_string(), None), "{s}");
         }
     }

@@ -15,6 +15,14 @@ fn mixed(old: u8, new: u8, k: f32) -> u8 {
     (old as f32 + (new as f32 - old as f32) * k).round() as u8
 }
 
+/// The middle of a pixel for a line of uneven thickness, the seam between two for an even one: a straight line then ends
+/// exactly where a pixel does, and its edges are sharp.
+pub fn on_grid(p: Point, width: f32) -> Point {
+    // A whole number that lost a hair in the reckoning must not fall to the pixel before.
+    let one = |v: f32| if width.round() as u32 % 2 == 1 { (v + 0.01).floor() + 0.5 } else { (v + 0.01).round() };
+    (one(p.0), one(p.1))
+}
+
 /// Distance from `p` to the line between `a` and `b`.
 fn off_line(p: Point, a: Point, b: Point) -> f32 {
     let (d, q) = ((b.0 - a.0, b.1 - a.1), (p.0 - a.0, p.1 - a.1));
@@ -255,6 +263,23 @@ mod tests {
             shape(&mut s, kind, (90.0, 50.0), (10.0, 10.0), 4.0, RED);
             s.finish();
             assert_eq!((at(&s, 50, 10), at(&s, 10, 30), at(&s, 50, 30)), ([0, 0, 255, 255], [0, 0, 255, 255], [255; 4]), "{kind:?}");
+        }
+    }
+
+    #[test]
+    fn straight_lines_have_sharp_edges() {
+        for width in [1.0, 2.0, 5.0, 6.0] {
+            for kind in [Shape::Line, Shape::Box] {
+                let mut s = Sheet::blank(60, 40);
+                shape(&mut s, kind, on_grid((9.999999, 10.0), width), on_grid((50.0, 30.0), width), width, RED);
+                let mut flat = Sheet::blank(60, 40);
+                shape(&mut flat, Shape::Line, on_grid((10.0, 20.0), width), on_grid((50.0, 20.0), width), width, RED);
+                let s = if kind == Shape::Line { flat } else { s };
+                // Down through the middle: every pixel is painted fully or not at all, as many as the line is thick.
+                let column: Vec<u8> = (0..40).map(|y| s.shown[((y * 60 + 30) * 4) as usize]).collect();
+                let painted = column.iter().filter(|v| **v == 0).count();
+                assert_eq!((painted, column.iter().filter(|v| **v == 255).count()), (width as usize * if kind == Shape::Box { 2 } else { 1 }, 40 - painted), "{kind:?} {width} {column:?}");
+            }
         }
     }
 

@@ -11,6 +11,7 @@ use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 use windows::Win32::Foundation::{CloseHandle, DISP_E_PARAMNOTFOUND, HANDLE, RPC_E_CALL_REJECTED, RPC_E_SERVERCALL_RETRYLATER};
+use windows::Win32::System::Com::StructuredStorage::StgOpenStorage;
 use windows::Win32::System::Com::*;
 use windows::Win32::System::JobObjects::*;
 use windows::Win32::System::Ole::DISPID_PROPERTYPUT;
@@ -27,6 +28,8 @@ const EXCEL_BUSY: HRESULT = HRESULT(0x800A_C472_u32 as i32);
 const MACROS_OFF: i32 = 3;
 /// A password no document has, given so a protected document fails instead of asking for a password.
 const NO_PASSWORD: &str = "\u{1}yok";
+/// Stands in an older presentation that has a password, in place of the usual number.
+const LOCKED_SLIDES: u32 = 0xF3D1_C4DF;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum App {
@@ -74,6 +77,12 @@ pub fn make(from: &Path, kind: Kind, dir: &Path, stop: &AtomicBool) -> Done<Path
     let none = || Fail::Why(i18n::t("files.office.this_needs_microsoft_office"));
     let app = App::of(kind).ok_or_else(none)?;
     let made = dir.join("belge.pdf");
+    let locked = locked(from);
+    let failed = |why: &'static str| Fail::Why(i18n::t(if locked { "files.office.it_has_a_password" } else { why }));
+    // The others are given a wrong password; PowerPoint would ask for the right one, in a window nobody sees.
+    if locked && app == App::PowerPoint {
+        return Err(failed(""));
+    }
     if let Some(class) = app.class() {
         let done = with_office(app, &class, from, &made, stop);
         if stop.load(Ordering::Relaxed) {
@@ -86,10 +95,30 @@ pub fn make(from: &Path, kind: Kind, dir: &Path, stop: &AtomicBool) -> Done<Path
             Err(e) => log::line(&format!("convert: Office {:#x}", e.code().0)),
         }
         if libre().is_none() {
-            return Err(Fail::Why(i18n::t("files.office.office_couldnt_open_this")));
+            return Err(failed("files.office.office_couldnt_open_this"));
         }
     }
-    with_libre(&libre().ok_or_else(none)?, from, dir, stop)
+    match with_libre(&libre().ok_or_else(none)?, from, dir, stop) {
+        Err(Fail::Why(_)) if locked => Err(failed("")),
+        done => done,
+    }
+}
+
+/// Is the document closed with a password? Such ones are files of the older kind: newer documents are packed whole into
+/// one part of it, older presentations say so with a number.
+fn locked(p: &Path) -> bool {
+    let read = STGM_READ | STGM_SHARE_EXCLUSIVE;
+    unsafe {
+        // It may be open in Office at the moment.
+        let Ok(file) = StgOpenStorage(&HSTRING::from(p), None, STGM_READ | STGM_TRANSACTED | STGM_SHARE_DENY_NONE, None, 0) else { return false };
+        if file.OpenStream(w!("EncryptedPackage"), None, read, 0).is_ok() {
+            return true;
+        }
+        let mut head = [0u8; 16];
+        let mut got = 0;
+        let told = file.OpenStream(w!("Current User"), None, read, 0).is_ok_and(|s| s.Read(head.as_mut_ptr() as _, 16, Some(&mut got)).is_ok());
+        told && got == 16 && head[12..] == LOCKED_SLIDES.to_le_bytes()
+    }
 }
 
 /// An argument not given.
@@ -160,21 +189,38 @@ fn with_office(app: App, class: &GUID, from: &Path, made: &Path, stop: &AtomicBo
     let office = Thing(unsafe { CoCreateInstance(class, None, CLSCTX_LOCAL_SERVER)? }, stop);
     // PowerPoint is single-instance: the user's open one may come, it is not closed.
     let theirs = office.number("Visible").is_ok_and(|v| v != 0);
-    let old = office.number("AutomationSecurity");
+    let old = Kept::of(&office);
     let files = office.thing(app.files(), &[]);
     let done = files.as_ref().map_err(Clone::clone).and_then(|files| {
         office.set("AutomationSecurity", MACROS_OFF.into())?;
         print(app, &office, files, from, made)
     });
-    if let (true, Ok(old)) = (theirs, old) {
-        let _ = office.set("AutomationSecurity", old.into());
-    }
     // Even if the document could not be opened the hidden Office does not stay behind; it stays if the user's
     // document came in between.
-    if !theirs && files.and_then(|f| f.number("Count")).unwrap_or(0) == 0 {
+    if theirs || files.and_then(|f| f.number("Count")).unwrap_or(0) != 0 {
+        old.give_back(&office);
+    } else {
         let _ = office.call("Quit", &[]);
     }
     done
+}
+
+/// What is changed for our document and has to be as before for those of the user: macros, and the questions about work
+/// that is not saved.
+struct Kept([(&'static str, Result<VARIANT>); 2]);
+
+impl Kept {
+    fn of(office: &Thing) -> Self {
+        Self(["AutomationSecurity", "DisplayAlerts"].map(|name| (name, office.call(name, &[]))))
+    }
+
+    fn give_back(self, office: &Thing) {
+        for (name, was) in self.0 {
+            if let Err(e) = was.and_then(|v| office.set(name, v)) {
+                log::line(&format!("convert: Office {name} not given back {:#x}", e.code().0));
+            }
+        }
+    }
 }
 
 fn print(app: App, office: &Thing, files: &Thing, from: &Path, made: &Path) -> Result<()> {
@@ -282,6 +328,7 @@ fn with_libre(program: &Path, from: &Path, dir: &Path, stop: &AtomicBool) -> Don
 #[cfg(test)]
 mod tests {
     use super::*;
+    use windows::Win32::System::Com::StructuredStorage::StgCreateDocfile;
 
     #[test]
     fn objects_are_used_by_the_names_of_their_members() {
@@ -295,6 +342,46 @@ mod tests {
             // Argument order: name first, then value.
             assert_eq!(i32::try_from(&d.call("Item", &["AD".into()]).unwrap()).unwrap(), 7);
             assert!(d.call("Add", &["ad".into(), 8.into()]).is_err() && d.call("Yok", &[]).is_err());
+        }
+    }
+
+    /// Files as Office writes them, with only the parts that are looked at.
+    #[test]
+    fn a_document_with_a_password_is_told_apart() {
+        let home = std::env::temp_dir().join(format!("winperch-locked {}", std::process::id()));
+        std::fs::create_dir_all(&home).unwrap();
+        let put = |name: &str, part: PCWSTR, bytes: &[u8]| unsafe {
+            let (p, new) = (home.join(name), STGM_CREATE | STGM_WRITE | STGM_SHARE_EXCLUSIVE);
+            let file = StgCreateDocfile(&HSTRING::from(p.as_path()), new, None).unwrap();
+            let s = file.CreateStream(part, new, 0, 0).unwrap();
+            s.Write(bytes.as_ptr() as _, bytes.len() as u32, None).unwrap();
+            p
+        };
+        let slides = |number: u32| [&[0, 0, 0xF6, 0x0F, 0x20, 0, 0, 0, 0x14, 0, 0, 0][..], &number.to_le_bytes(), &[0; 12]].concat();
+        assert!(locked(&put("new.pptx", w!("EncryptedPackage"), b"...")));
+        assert!(locked(&put("old.ppt", w!("Current User"), &slides(LOCKED_SLIDES))));
+        assert!(!locked(&put("open.ppt", w!("Current User"), &slides(0xE391_C05F))));
+        assert!(!locked(&put("open.doc", w!("WordDocument"), b"...")));
+        std::fs::write(home.join("open.pptx"), b"PK\x03\x04").unwrap();
+        assert!(!locked(&home.join("open.pptx")) && !locked(&home.join("gone.pptx")));
+        // Known at once, whether or not there is a PowerPoint here.
+        let why = make(&home.join("old.ppt"), Kind::Slides, &home, &AtomicBool::new(false));
+        assert_eq!(why, Err(Fail::Why(i18n::t("files.office.it_has_a_password"))));
+        std::fs::remove_dir_all(&home).unwrap();
+    }
+
+    #[test]
+    fn what_was_changed_in_office_is_given_back() {
+        unsafe {
+            let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+            let (class, stop) = (CLSIDFromProgID(w!("Scripting.Dictionary")).unwrap(), AtomicBool::new(false));
+            let d = Thing(CoCreateInstance(&class, None, CLSCTX_INPROC_SERVER).unwrap(), &stop);
+            // Stands in for Office; it knows only one of the two.
+            d.set("CompareMode", 1.into()).unwrap();
+            let kept = Kept(["CompareMode", "DisplayAlerts"].map(|name| (name, d.call(name, &[]))));
+            d.set("CompareMode", 0.into()).unwrap();
+            kept.give_back(&d);
+            assert_eq!(d.number("CompareMode").unwrap(), 1);
         }
     }
 

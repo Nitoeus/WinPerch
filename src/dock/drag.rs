@@ -22,6 +22,7 @@ impl Dock {
                 Over::Edge => {}
                 Over::Middle => aim = Some(to),
                 Over::Past => {
+                    self.moved = true;
                     let a = self.scene.apps.remove(from);
                     self.scene.apps.insert(to, a);
                     self.down = Some((Item::App(to), start));

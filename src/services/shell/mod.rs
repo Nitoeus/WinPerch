@@ -10,6 +10,7 @@ pub mod calc;
 pub mod commands;
 pub mod desks;
 pub mod ending;
+mod index;
 pub mod jump;
 pub mod own;
 pub mod pins;

@@ -20,7 +20,8 @@ pub enum News {
     /// How loud each pitch of the playing sound is.
     Spectrum(crate::bands::Levels),
     Brightness(Option<f32>),
-    Radios { wifi: Option<bool>, bluetooth: Option<bool> },
+    /// `network`: the Wi-Fi network this computer is on.
+    Radios { wifi: Option<bool>, network: Option<String>, bluetooth: Option<bool> },
     Clip(crate::clips::Clip),
     /// Clipboard items pinned earlier, read from disk.
     Kept(Vec<crate::clips::Clip>),
@@ -43,8 +44,8 @@ pub enum News {
     Converted { job: u64, outcome: crate::convert::Outcome },
     /// Screenshot ready; None if cancelled, an error if it could not be taken.
     Shot(Result<Option<crate::shot::Shot>, ()>),
-    /// Colour picked from the screen, 0xRRGGBB; it is on the clipboard.
-    Color(Result<Option<u32>, ()>),
+    /// Colour picked from the screen.
+    Color(Result<Option<crate::picker::Picked>, ()>),
     Stats(crate::stats::Snapshot),
     /// Is there a newer WinPerch, how far is its download?
     Update(crate::update::State),
@@ -54,7 +55,8 @@ pub enum News {
     Clips(Vec<crate::clips::Clip>),
     Timer(crate::perch::view::TimerState),
     Say { icon: char, title: String, ms: u32, target: Option<crate::perch::view::Goal> },
-    Hits { query: u64, hits: Vec<crate::search::Hit> },
+    /// more: nothing sure among them yet; the files are still being listed.
+    Hits { query: u64, hits: Vec<crate::search::Hit>, more: bool },
     /// Programs and recent files of the start menu.
     Catalog { query: u64, all: crate::search::Catalog },
 }

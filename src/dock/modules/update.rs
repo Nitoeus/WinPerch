@@ -24,7 +24,7 @@ impl Module for Update {
         g.icon('\u{E896}', r, 150, t.accent());
     }
 
-    fn label(&self, _: &Facts) -> String {
+    fn label(&self, _: &Facts, _: f32) -> String {
         match &self.0 {
             State::Available(v) => i18n::tf("update.available", &[("version", v)]),
             State::Downloading { version, .. } => i18n::tf("update.downloading", &[("version", version)]),
@@ -62,7 +62,7 @@ mod tests {
         let (mut m, f) = (Update::default(), facts(true));
         assert_eq!(m.width(&f), None);
         m.news(&News::Update(State::Available(Version::parse("9.0.0").unwrap())));
-        assert!(m.width(&f).is_some() && m.label(&f).contains("9.0.0"));
+        assert!(m.width(&f).is_some() && m.label(&f, 0.0).contains("9.0.0"));
         m.news(&News::Update(State::Checking));
         assert!(m.width(&f).is_some());
         m.news(&News::Update(State::Latest));

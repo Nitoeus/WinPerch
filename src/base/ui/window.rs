@@ -28,6 +28,11 @@ pub const WM_APPBAR: u32 = WM_APP + 8;
 pub const WM_SHOOT: u32 = WM_APP + 12;
 /// To the perch: another of our programs takes a picture of the screen; stay out of it (wParam 0) or come back (1).
 pub const WM_PICTURES: u32 = WM_APP + 13;
+/// To a window of ours that was told to close: does it wait for the user? Answers with `ASKING` or `NOT_ASKING`; one
+/// from before 1.4.0 with 0.
+pub const WM_ASKING: u32 = WM_APP;
+pub const ASKING: isize = 1;
+pub const NOT_ASKING: isize = 2;
 
 /// wParam of a `WM_CLOSE` that comes from us; see `refuse_closing`.
 pub const OURS: usize = 0x5750;
@@ -67,6 +72,7 @@ thread_local! {
     static WINDOW: Cell<HWND> = const { Cell::new(HWND(std::ptr::null_mut())) };
     static WINDOWS_TOLD: Cell<bool> = const { Cell::new(false) };
     static ASKS: Cell<bool> = const { Cell::new(false) };
+    static ASKED: Cell<bool> = const { Cell::new(false) };
     static STAYS: Cell<bool> = const { Cell::new(false) };
     static HEARS: Cell<bool> = const { Cell::new(false) };
 }
@@ -74,6 +80,11 @@ thread_local! {
 /// While on, closing the window only tells the program (`WM_CLOSE`): there is something unsaved to ask about.
 pub fn ask_before_closing(on: bool) {
     ASKS.set(on);
+}
+
+/// Whether the question about what is unsaved stands in the window; see `WM_ASKING`.
+pub fn asking(on: bool) {
+    ASKED.set(on);
 }
 
 /// Alt+F4 and other programs cannot close this thread's window; only a `WM_CLOSE` with `OURS` does.
@@ -133,6 +144,17 @@ unsafe fn pump() {
     }
 }
 
+/// Lets the windows of this thread do what was asked of them.
+#[cfg(test)]
+pub fn settle() {
+    unsafe {
+        let mut msg = MSG::default();
+        while PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() {
+            dispatch(&msg);
+        }
+    }
+}
+
 unsafe fn dispatch(msg: &MSG) {
     unsafe {
         let _ = TranslateMessage(msg);
@@ -165,8 +187,19 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
                 let _ = ValidateRect(Some(hwnd), None);
                 return LRESULT(0);
             }
-            // Signing out waits too; Windows shows which window it waits for.
-            WM_QUERYENDSESSION if ASKS.get() => return LRESULT(0),
+            WM_QUERYENDSESSION => {
+                // What is saved on its own is saved now; for the rest signing out waits, and Windows shows for what.
+                with(|p| p.on_message(msg, wp, lp));
+                return LRESULT(!ASKS.get() as isize);
+            }
+            WM_ENDSESSION => {
+                // The process may be gone as soon as this returns.
+                if wp.0 != 0 {
+                    with(|p| p.on_message(msg, wp, lp));
+                }
+                return LRESULT(0);
+            }
+            WM_ASKING => return LRESULT(if ASKED.get() { ASKING } else { NOT_ASKING }),
             WM_CLOSE if STAYS.get() && wp.0 != OURS => return LRESULT(0),
             WM_CLOSE if ASKS.get() => {}
             WM_SYSCOMMAND if HEARS.get() && wp.0 & 0xFFF0 == SC_CLOSE as usize => {}
@@ -176,7 +209,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
             }
             WM_WINDOWS => WINDOWS_TOLD.set(false),
             WM_MOUSEMOVE | WM_MOUSELEAVE | WM_LBUTTONDOWN | WM_LBUTTONUP | WM_RBUTTONUP | WM_MBUTTONUP | WM_MOUSEWHEEL | WM_CAPTURECHANGED | WM_KEYDOWN | WM_CHAR | WM_ACTIVATE | WM_TIMER
-            | WM_HOTKEY | WM_INPUT | WM_DISPLAYCHANGE | WM_DPICHANGED | WM_SETTINGCHANGE | WM_POWERBROADCAST | WM_CLIPBOARDUPDATE => {}
+            | WM_HOTKEY | WM_INPUT | WM_DISPLAYCHANGE | WM_DPICHANGED | WM_SETTINGCHANGE | WM_TIMECHANGE | WM_POWERBROADCAST | WM_CLIPBOARDUPDATE => {}
             m if (WM_APP..WM_APP + 16).contains(&m) || m >= 0xC000 => {}
             _ => return DefWindowProcW(hwnd, msg, wp, lp),
         }
@@ -188,6 +221,8 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
             _ => wp,
         };
         if with(|p| p.on_message(msg, wp, lp)).is_none() {
+            // The place Windows suggests is gone by the time this one is looked at.
+            let lp = if msg == WM_DPICHANGED { LPARAM(0) } else { lp };
             WAITING.with_borrow_mut(|q| wait(q, (msg, wp, lp)));
         } else {
             handle_waiting();

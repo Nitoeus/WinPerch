@@ -7,12 +7,12 @@ use crate::i18n;
 use crate::own::Own;
 use crate::pins::{Pin, Pins};
 use crate::service::{News, Outbox, spawn};
-use crate::versions;
-use std::collections::HashMap;
+use crate::{actions, disk, versions};
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::{Receiver, Sender};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, PROPERTYKEY};
 use windows::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute};
 use windows::Win32::System::Com::StructuredStorage::PropVariantToStringAlloc;
@@ -25,6 +25,8 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{BOOL, GUID, HSTRING, Interface, PWSTR};
 
 const EXPLORER: &str = "shell:AppsFolder\\Microsoft.Windows.Explorer";
+/// Targets taken from the app list start with this.
+const LISTED: &str = "shell:AppsFolder\\";
 pub const APP_ID: PROPERTYKEY = PROPERTYKEY { fmtid: GUID::from_u128(0x9F4C2855_9F79_4B39_A8D0_E1D42DE1D5F3), pid: 5 };
 
 #[derive(Clone, Default)]
@@ -72,6 +74,11 @@ pub fn folder_key(name: &str) -> String {
     format!("{FOLDER}{name}")
 }
 
+/// A folder is known by its name: one that is taken already gets a number.
+pub fn free_name(name: &str, taken: impl Fn(&str) -> bool) -> String {
+    std::iter::once(name.to_string()).chain((2..).map(|n| format!("{name} {n}"))).find(|n| !taken(n)).unwrap_or_default()
+}
+
 pub enum Cmd {
     Refresh,
     Pin(String),
@@ -89,8 +96,9 @@ pub enum Cmd {
     Ungroup(String),
 }
 
-/// The dock's line to its apps, and the targets pinned there; for the search, which can pin too.
-type Line = (Weak<Sender<Cmd>>, Vec<String>);
+/// The dock's line to its apps, and what is pinned there: targets and the programs they stand for. For the search and the
+/// start menu, which can pin too.
+type Line = (Weak<Sender<Cmd>>, Vec<(String, Option<String>)>);
 static DOCK: Mutex<Line> = Mutex::new((Weak::new(), Vec::new()));
 
 fn dock() -> MutexGuard<'static, Line> {
@@ -106,8 +114,13 @@ pub fn share(tx: Sender<Cmd>) -> Arc<Sender<Cmd>> {
 
 /// Is it on the dock? None if there is no dock.
 pub fn pinned(target: &str) -> Option<bool> {
-    let dock = dock();
-    dock.0.upgrade().map(|_| dock.1.iter().any(|t| t == target))
+    let all = {
+        let dock = dock();
+        dock.0.upgrade()?;
+        dock.1.clone()
+    };
+    let same = |file: String| all.iter().any(|(_, f)| f.as_ref().is_some_and(|f| f.eq_ignore_ascii_case(&file)));
+    Some(all.iter().any(|(t, _)| t == target) || program(target, link_of(target).as_ref()).is_some_and(same))
 }
 
 /// Asks the dock's apps for something; nothing happens without a dock.
@@ -144,24 +157,28 @@ pub fn start(out: Outbox, rx: Receiver<Cmd>) {
         let mut order = Vec::new();
         // Contents of stored shortcuts: the windows they open are recognised by this.
         let mut links: Vec<(String, Link)> = Vec::new();
+        let mut asked: HashSet<String> = HashSet::new();
         let mut owners: HashMap<isize, (u32, Owner)> = HashMap::new();
-        let mut looks: HashMap<String, (String, Option<Arc<Pixels>>)> = HashMap::new();
+        let mut looks: HashMap<String, Look> = HashMap::new();
         // Stays even when the app closes: the pin's count and list stay visible.
         let mut known: HashMap<String, (Vec<String>, Option<String>)> = HashMap::new();
         loop {
+            join_missed(&mut pins);
             let old = pins.clone();
             follow_updates(&mut pins, versions::moved_to);
             if pins != old {
-                crate::sys::write_safely(&pins_path(), &pins_text(&pins));
+                save_pins(&mut pins);
             }
             let flat = pins.targets();
-            dock().1.clone_from(&flat);
             links.retain(|(t, _)| flat.contains(t));
-            for t in flat.iter().filter(|t| Path::new(t).parent() == Some(&links_dir())) {
-                if !links.iter().any(|(l, _)| l == t) {
-                    links.extend(read_link(Path::new(t)).map(|l| (t.clone(), l)));
+            asked.retain(|t| flat.contains(t));
+            for t in &flat {
+                if !links.iter().any(|(l, _)| l == t) && asked.insert(t.clone()) {
+                    links.extend(link_of(t).map(|l| (t.clone(), l)));
                 }
             }
+            let stands_for = |t: &String| program(t, links.iter().find(|(l, _)| l == t).map(|(_, l)| l));
+            dock().1 = flat.iter().map(|t| (t.clone(), stands_for(t))).collect();
             let place = |(o, h): (Owner, isize)| {
                 let target = o.under(&flat, &links);
                 let (ids, exe) = known.entry(target.clone()).or_insert_with(|| identity(&target));
@@ -176,21 +193,30 @@ pub fn start(out: Outbox, rx: Receiver<Cmd>) {
             let apps: Vec<App> = apps
                 .into_iter()
                 .map(|(target, pinned, windows)| {
-                    let (name, icon) = looks.entry(target.clone()).or_insert_with(|| look(&target)).clone();
+                    let look = looks.entry(target.clone()).or_default();
+                    if look.renew(&target) {
+                        asked.remove(&target);
+                    }
+                    let (name, icon) = (look.name.clone(), look.icon.clone());
                     let (ids, exe) = known.entry(target.clone()).or_insert_with(|| identity(&target)).clone();
                     App { target, name, icon, pinned, windows, ids, exe, inside: Vec::new() }
                 })
                 .collect();
             *KNOWN_WINDOWS.lock().unwrap_or_else(|e| e.into_inner()) = apps.iter().map(|a| (a.ids.clone(), a.windows.clone())).collect();
+            let again = disk::stuck(&pins_path()) || apps.iter().any(|a| looks.get(&a.target).is_some_and(Look::unsure));
             out.send(News::Apps(nest(&pins, apps)));
-            let Ok(first) = rx.recv() else { return Ok(()) };
+            let first = match rx.recv_timeout(if again { AGAIN } else { Duration::MAX }) {
+                Ok(cmd) => cmd,
+                Err(RecvTimeoutError::Timeout) => Cmd::Refresh,
+                Err(RecvTimeoutError::Disconnected) => return Ok(()),
+            };
             // Windows open and close in batches; look once things settle.
             std::thread::sleep(Duration::from_millis(90));
             for cmd in std::iter::once(first).chain(rx.try_iter()) {
                 let old = pins.clone();
                 change(&mut pins, cmd);
                 if pins != old {
-                    crate::sys::write_safely(&pins_path(), &pins_text(&pins));
+                    save_pins(&mut pins);
                     drop_links(&old, &pins);
                 }
             }
@@ -210,6 +236,16 @@ fn follow_updates(pins: &mut Pins, moved_to: impl Fn(&str) -> Option<String>) {
     pins.0.retain(|p| !matches!(p, Pin::Folder { apps, .. } if apps.is_empty()));
 }
 
+/// The pin of this program, if it has one: the same target, or another one that opens the same file.
+fn pin_of(pins: &Pins, target: &str) -> Option<String> {
+    let all = pins.targets();
+    if let Some(p) = all.iter().find(|p| p.eq_ignore_ascii_case(target)) {
+        return Some(p.clone());
+    }
+    let file = program(target, link_of(target).as_ref())?;
+    all.into_iter().find(|p| program(p, link_of(p).as_ref()).is_some_and(|f| f.eq_ignore_ascii_case(&file)))
+}
+
 fn key(p: &Pin) -> String {
     match p {
         Pin::App(t) => t.clone(),
@@ -221,12 +257,13 @@ fn change(pins: &mut Pins, cmd: Cmd) {
     let at = |pins: &Pins, k: &str| pins.0.iter().position(|p| key(p) == k);
     match cmd {
         Cmd::Refresh => return,
+        Cmd::Pin(t) if pin_of(pins, &t).is_some() => {}
         Cmd::Pin(t) => pins.add(&t),
         Cmd::Drop(all, before) => {
             let mut to = before.and_then(|b| at(pins, &b)).unwrap_or(pins.0.len());
             for t in all.iter().filter_map(|p| pinnable(p)) {
                 // If already pinned only its place changes; inside a folder it stays where it is.
-                let t = pins.targets().into_iter().find(|p| p.eq_ignore_ascii_case(&t)).unwrap_or(t);
+                let t = pin_of(pins, &t).unwrap_or(t);
                 pins.add(&t);
                 if let Some(from) = at(pins, &t) {
                     pins.shift(from, to);
@@ -234,7 +271,7 @@ fn change(pins: &mut Pins, cmd: Cmd) {
                 }
             }
         }
-        Cmd::Unpin(t) => pins.remove(&t),
+        Cmd::Unpin(t) => pins.remove(&pin_of(pins, &t).unwrap_or(t)),
         // Those not in the list stay at the end in order.
         Cmd::Order(all) => pins.0.sort_by_key(|p| all.iter().position(|t| *t == key(p)).unwrap_or(usize::MAX)),
         Cmd::Join(from, into) => {
@@ -250,7 +287,7 @@ fn change(pins: &mut Pins, cmd: Cmd) {
                 && pins.apps(f).len() < FOLDER_MOST
             {
                 pins.toggle(f, &t);
-                pins.tidy(f);
+                pins.tidy(f, f);
             }
         }
         Cmd::Put(t, None) => match at(pins, &t) {
@@ -268,7 +305,10 @@ fn change(pins: &mut Pins, cmd: Cmd) {
         }
         Cmd::Rename(folder, name) => {
             if let Some(f) = at(pins, &folder) {
-                pins.rename(f, name.trim().into());
+                // The other one keeps its name.
+                let taken = |n: &str| at(pins, &folder_key(n)).is_some_and(|i| i != f);
+                let name = Some(name.trim()).filter(|n| !n.is_empty()).map(|n| free_name(n, taken));
+                pins.rename(f, name.unwrap_or_default());
             }
         }
         Cmd::Ungroup(folder) => {
@@ -282,8 +322,7 @@ fn change(pins: &mut Pins, cmd: Cmd) {
     let mut taken: Vec<String> = Vec::new();
     for p in &mut pins.0 {
         if let Pin::Folder { name, .. } = p {
-            let base = if name.is_empty() { i18n::t("shell.apps.folder").to_string() } else { name.clone() };
-            *name = std::iter::once(base.clone()).chain((2..).map(|n| format!("{base} {n}"))).find(|n| !taken.contains(n)).unwrap_or(base);
+            *name = free_name(if name.is_empty() { i18n::t("shell.apps.folder") } else { name }, |n| taken.iter().any(|t| t == n));
             taken.push(name.clone());
         }
     }
@@ -326,10 +365,34 @@ fn identity(target: &str) -> (Vec<String>, Option<String>) {
     }
 }
 
-fn look(target: &str) -> (String, Option<Arc<Pixels>>) {
-    let stem = || Path::new(target).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-    let name = shell_name(target).map(|n| n.trim_end_matches(".exe").to_string());
-    (name.unwrap_or_else(stem), shell_icon(target))
+/// Name and icon. What Windows could not give, as in the rush after signing in, is asked for again.
+#[derive(Default)]
+struct Look {
+    name: String,
+    icon: Option<Arc<Pixels>>,
+    tries: u32,
+    at: Option<Instant>,
+}
+
+/// Every pause is twice as long as the one before; after the last try, some four minutes later, it has none.
+const TRIES: u32 = 8;
+const AGAIN: Duration = Duration::from_secs(2);
+
+impl Look {
+    fn unsure(&self) -> bool {
+        self.icon.is_none() && self.tries < TRIES
+    }
+
+    /// True if it was asked for.
+    fn renew(&mut self, target: &str) -> bool {
+        if !self.unsure() || self.at.is_some_and(|t| t.elapsed() < Duration::from_secs(1 << self.tries)) {
+            return false;
+        }
+        let stem = || Path::new(target).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+        let name = shell_name(target).map(|n| n.trim_end_matches(".exe").to_string());
+        *self = Self { name: name.unwrap_or_else(stem), icon: shell_icon(target), tries: self.tries + 1, at: Some(Instant::now()) };
+        true
+    }
 }
 
 #[derive(Clone)]
@@ -351,7 +414,9 @@ impl Owner {
         // Web apps installed with a browser are not the browser itself; nor are our programs the dock.
         let apart = self.target.contains("_crx_") || Own::of_target(&self.target).is_some();
         let same = |p: &&String| **p == self.target || (!apart && same_program(p, &self.exe));
-        pins.iter().find(same).unwrap_or(&self.target).clone()
+        // One pinned from the app list says only there which file it opens.
+        let listed = |p: &&String| !apart && links.iter().any(|(t, l)| t == *p && l.stands_for(self));
+        pins.iter().find(same).or_else(|| pins.iter().find(listed)).unwrap_or(&self.target).clone()
     }
 }
 
@@ -474,10 +539,29 @@ fn pins_text(pins: &Pins) -> String {
     pins.0.iter().map(line).collect::<Vec<_>>().join("\n")
 }
 
+/// Pins that could not be read before take their place again, before those added meanwhile.
+fn join_missed(pins: &mut Pins) {
+    if let Some(text) = disk::missed(&pins_path()) {
+        let new = std::mem::replace(pins, pins_from(&text));
+        if new != Pins::default() {
+            pins.take_in(new);
+            disk::write(&pins_path(), &pins_text(pins));
+        }
+    }
+}
+
+fn save_pins(pins: &mut Pins) {
+    join_missed(pins);
+    disk::write(&pins_path(), &pins_text(pins));
+}
+
 /// On first launch the pins on the Windows taskbar are taken.
 fn load_pins() -> Pins {
-    if let Ok(t) = std::fs::read_to_string(pins_path()) {
-        return pins_from(&t);
+    match disk::read(&pins_path()) {
+        // They come as soon as the file can be read.
+        None => return Pins::default(),
+        Some(text) if pins_path().exists() => return pins_from(&text),
+        Some(_) => {}
     }
     let mut pins = vec![EXPLORER.to_string()];
     let folder = std::env::var_os("APPDATA").map(|a| PathBuf::from(a).join("Microsoft\\Internet Explorer\\Quick Launch\\User Pinned\\TaskBar"));
@@ -489,8 +573,8 @@ fn load_pins() -> Pins {
             pins.push(t);
         }
     }
-    let pins = Pins(pins.into_iter().map(Pin::App).collect());
-    crate::sys::write_safely(&pins_path(), &pins_text(&pins));
+    let mut pins = Pins(pins.into_iter().map(Pin::App).collect());
+    save_pins(&mut pins);
     pins
 }
 
@@ -556,6 +640,13 @@ impl Link {
         }
     }
 
+    /// Without options of its own it stands for its program, whose windows go under it; not if both have an id of their
+    /// own, which differ then.
+    fn stands_for(&self, o: &Owner) -> bool {
+        let named = self.id.as_ref().is_some_and(|i| !i.contains('\\')) && o.id.is_some();
+        !named && telling(&self.options).is_empty() && same_program(&self.exe, &o.exe)
+    }
+
     /// Browser profile, as Chromium appends it to the window id: "UserData.Profile1".
     fn profile(&self) -> Option<String> {
         let (folder, profile) = (option(&self.options, "--user-data-dir="), option(&self.options, "--profile-directory="));
@@ -576,6 +667,24 @@ fn option<'a>(options: &'a str, name: &str) -> Option<&'a str> {
         Some(v) => v.split('"').next(),
         None if options[..at].ends_with('"') => value.split('"').next(),
         None => value.split_whitespace().next(),
+    }
+}
+
+/// What a pin opens: a shortcut kept by us or an entry of the app list; None for those that say it themselves.
+fn link_of(target: &str) -> Option<Link> {
+    if Path::new(target).parent() == Some(&links_dir()) {
+        return read_link(Path::new(target));
+    }
+    let id = target.strip_prefix(LISTED)?;
+    Some(Link { exe: actions::file_of(target)?, options: listed_options(target), id: Some(id.into()) })
+}
+
+/// The file a target opens without options, to tell whether two are the same program: one pinned from its window goes by
+/// its file, one from the app list by its name there.
+fn program(target: &str, link: Option<&Link>) -> Option<String> {
+    match link.filter(|_| target.starts_with(LISTED)) {
+        Some(l) => telling(&l.options).is_empty().then(|| l.exe.clone()),
+        None => Path::new(target).is_absolute().then(|| target.into()),
     }
 }
 
@@ -634,6 +743,41 @@ mod tests {
         assert_eq!(o("shell:AppsFolder\\Brave", "c:\\brave\\Brave.exe"), pins[1]);
         assert_eq!(o("shell:AppsFolder\\Brave._crx_x", "C:\\Brave\\brave.exe"), "shell:AppsFolder\\Brave._crx_x");
         assert_eq!(o("D:\\Oyun\\brave.exe", "D:\\Oyun\\brave.exe"), "D:\\Oyun\\brave.exe");
+    }
+
+    /// Pinned from the start menu a program goes by its entry in the app list; its windows know only their file.
+    #[test]
+    fn windows_find_a_pin_from_the_app_list() {
+        let pins = ["shell:AppsFolder\\{6D80}\\Notepad++\\notepad++.exe".to_string(), "shell:AppsFolder\\Some.Id".to_string(), "shell:AppsFolder\\{6D80}\\java.exe".to_string()];
+        let link = |exe: &str, options: &str, pin: &String| (pin.clone(), Link { exe: exe.into(), options: options.into(), id: pin.strip_prefix(LISTED).map(String::from) });
+        let links = [link("C:\\Npp\\notepad++.exe", "", &pins[0]), link("C:\\Some\\some.exe", "", &pins[1]), link("C:\\Java\\java.exe", "-jar a.jar", &pins[2])];
+        let place = |exe: &str, id: Option<&str>| Owner { target: exe.into(), exe: exe.into(), id: id.map(String::from) }.under(&pins, &links);
+        assert_eq!(place("c:\\npp\\Notepad++.exe", None), pins[0]);
+        assert_eq!(place("C:\\Npp\\notepad++.exe", Some("Own")), pins[0]);
+        assert_eq!(place("C:\\Some\\some.exe", None), pins[1]);
+        // Both say who they are, and they are not the same.
+        assert_eq!(place("C:\\Some\\some.exe", Some("Other")), "C:\\Some\\some.exe");
+        // Another program that Java runs.
+        assert_eq!(place("C:\\Java\\java.exe", None), "C:\\Java\\java.exe");
+    }
+
+    #[test]
+    fn one_program_is_pinned_once() {
+        unsafe {
+            let _ = windows::Win32::System::WinRT::RoInitialize(windows::Win32::System::WinRT::RO_INIT_MULTITHREADED);
+        }
+        let listed = "shell:AppsFolder\\{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\\cmd.exe";
+        // A server may not list it.
+        let Some(file) = actions::file_of(listed) else { return };
+        for (one, other) in [(listed, file.as_str()), (&file, listed)] {
+            let mut p = pins_from(&format!("a\n{one}"));
+            change(&mut p, Cmd::Pin(other.into()));
+            assert_eq!(p.0.len(), 2);
+            change(&mut p, Cmd::Drop(vec![other.into()], Some("a".into())));
+            assert_eq!(pins_text(&p), format!("{one}\na"));
+            change(&mut p, Cmd::Unpin(other.into()));
+            assert_eq!(pins_text(&p), "a");
+        }
     }
 
     /// Discord as it is after an update: the pin kept the folder of a version that is gone.
@@ -695,6 +839,16 @@ mod tests {
         change(&mut p, Cmd::Ungroup(first));
         assert_eq!(p.targets().len(), 4);
         assert!(p.0.iter().all(|p| matches!(p, Pin::App(_))));
+    }
+
+    #[test]
+    fn a_folder_renamed_like_another_gets_a_number() {
+        let mut p = pins_from("k\tOyun\ta\nk\tWork\tb");
+        change(&mut p, Cmd::Rename(folder_key("Oyun"), "Work".into()));
+        assert_eq!(pins_text(&p), "k\tWork 2\ta\nk\tWork\tb");
+        // Its own name again.
+        change(&mut p, Cmd::Rename(folder_key("Work 2"), " Work 2 ".into()));
+        assert_eq!(pins_text(&p), "k\tWork 2\ta\nk\tWork\tb");
     }
 
     #[test]

@@ -98,9 +98,8 @@ pub fn hide() {
         let mut d = data(bar);
         if !note().exists() {
             let state = SHAppBarMessage(ABM_GETSTATE, &mut d);
-            crate::sys::write_safely(&note(), &state.to_string());
             // If the old setting could not be saved, do not touch the taskbar.
-            if !note().exists() {
+            if !crate::disk::write(&note(), &state.to_string()) {
                 return;
             }
         }
@@ -132,8 +131,12 @@ pub fn hide_again() {
 
 /// Brings the taskbar back with its old setting. Does nothing if it was not hidden.
 pub fn restore() {
-    let Ok(text) = std::fs::read_to_string(note()) else { return };
+    if !note().exists() {
+        return;
+    }
     let Some(bar) = window() else { return };
+    // Better a taskbar with the usual setting than none.
+    let text = crate::disk::read(&note()).unwrap_or_default();
     unsafe {
         let _ = ShowWindow(bar, SW_SHOWNA);
         let mut d = data(bar);

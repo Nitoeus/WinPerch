@@ -1,7 +1,9 @@
 //! Small chores with Windows: language, time, battery, theme, autostart, opening things.
 
-use crate::i18n;
 use crate::options::{self, Opt};
+use crate::{disk, i18n};
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use windows::Win32::Foundation::{LPARAM, WPARAM};
 use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
 use windows::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
@@ -144,14 +146,6 @@ fn date_text(day: i64, month: usize) -> String {
     format!("{day} {}", i18n::t(KEYS[month.clamp(1, 12) - 1]))
 }
 
-/// Writes to a temp file first: if cut short, the old file stays intact.
-pub fn write_safely(path: &std::path::Path, text: &str) {
-    let temp = path.with_extension("tmp");
-    let _ = std::fs::create_dir_all(crate::log::dir());
-    if let Err(e) = std::fs::write(&temp, text).and_then(|_| std::fs::rename(&temp, path)) {
-        crate::log::line(&format!("could not write: {}: {e}", path.display()));
-    }
-}
 
 pub fn ms_to_next_second() -> u32 {
     1000 - unsafe { GetLocalTime() }.wMilliseconds.min(999) as u32 + 10
@@ -175,22 +169,30 @@ pub fn battery() -> Option<Battery> {
     (s.BatteryFlag & 128 == 0 && s.BatteryLifePercent <= 100).then_some(Battery { percent: s.BatteryLifePercent, plugged: s.ACLineStatus == 1 })
 }
 
-pub fn settings_path() -> std::path::PathBuf {
+pub fn settings_path() -> PathBuf {
     crate::log::dir().join("settings.txt")
+}
+
+/// All lines of the settings file; what they were last if it cannot be read right now.
+fn settings() -> String {
+    static LAST: Mutex<String> = Mutex::new(String::new());
+    let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(now) = disk::read(&settings_path()) {
+        *last = now;
+    }
+    last.clone()
 }
 
 /// On/off setting; each line in the file is the name of a setting that is on.
 pub fn setting(name: &str) -> bool {
-    std::fs::read_to_string(settings_path()).is_ok_and(|t| t.lines().any(|l| l == name))
+    settings().lines().any(|l| l == name)
 }
 
 pub fn set_setting(name: &str, on: bool) {
-    let old = std::fs::read_to_string(settings_path()).unwrap_or_default();
-    let mut lines: Vec<&str> = old.lines().filter(|l| *l != name).collect();
-    if on {
-        lines.push(name);
-    }
-    write_safely(&settings_path(), &lines.join("\n"));
+    disk::change(&settings_path(), |old| {
+        let lines = old.lines().filter(|l| *l != name);
+        lines.chain(on.then_some(name)).collect::<Vec<_>>().join("\n")
+    });
 }
 
 /// A `name=number` line.
@@ -200,8 +202,7 @@ pub fn number(name: &str) -> Option<u32> {
 
 /// A `name=text` line.
 pub fn text(name: &str) -> Option<String> {
-    let all = std::fs::read_to_string(settings_path()).ok()?;
-    all.lines().find_map(|l| Some(l.strip_prefix(name)?.strip_prefix('=')?.to_string()))
+    settings().lines().find_map(|l| Some(l.strip_prefix(name)?.strip_prefix('=')?.to_string()))
 }
 
 pub fn set_number(name: &str, v: u32) {
@@ -210,20 +211,16 @@ pub fn set_number(name: &str, v: u32) {
 
 /// `v` must be a single line.
 pub fn set_text(name: &str, v: &str) {
-    let old = std::fs::read_to_string(settings_path()).unwrap_or_default();
     let line = format!("{name}={v}");
-    let mut lines: Vec<&str> = old.lines().filter(|l| l.split('=').next() != Some(name)).collect();
-    lines.push(&line);
-    write_safely(&settings_path(), &lines.join("\n"));
+    disk::change(&settings_path(), |old| {
+        let lines = old.lines().filter(|l| l.split('=').next() != Some(name));
+        lines.chain([line.as_str()]).collect::<Vec<_>>().join("\n")
+    });
 }
 
 /// Settings whose name begins with `old` go on under `new`; one already there under the new name wins.
 pub fn rename_settings(old: &str, new: &str) {
-    let Ok(all) = std::fs::read_to_string(settings_path()) else { return };
-    let after = renamed(&all, old, new);
-    if after != all {
-        write_safely(&settings_path(), &after);
-    }
+    disk::change(&settings_path(), |all| renamed(all, old, new));
 }
 
 fn renamed(all: &str, old: &str, new: &str) -> String {
@@ -270,11 +267,11 @@ pub fn windows_accent(light: bool) -> Option<[f32; 3]> {
 }
 
 /// File of the desktop wallpaper; None for a solid colour.
-pub fn wallpaper() -> Option<std::path::PathBuf> {
+pub fn wallpaper() -> Option<PathBuf> {
     let mut path = [0u16; 1024];
     unsafe { SystemParametersInfoW(SPI_GETDESKWALLPAPER, path.len() as u32, Some(path.as_mut_ptr() as _), SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0)).ok()? };
     let n = path.iter().position(|c| *c == 0)?;
-    let file = std::path::PathBuf::from(String::from_utf16_lossy(&path[..n]));
+    let file = PathBuf::from(String::from_utf16_lossy(&path[..n]));
     if n == 0 || file.is_file() {
         return (n > 0).then_some(file);
     }
@@ -329,11 +326,20 @@ pub fn run(file: String, options: String, admin: bool) {
     });
 }
 
+/// Folder a target starts in: its own if it is a file, as when it is opened there; the user's for anything else.
+fn starts_in(target: &str) -> PathBuf {
+    let file = Path::new(target);
+    match file.parent().filter(|_| file.is_absolute() && file.is_file()) {
+        Some(folder) => folder.into(),
+        None => std::env::var_os("USERPROFILE").unwrap_or_default().into(),
+    }
+}
+
 /// Opens with Windows administrator consent.
 pub fn open_as_admin(target: String) {
     std::thread::spawn(move || unsafe {
         let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
-        let done = ShellExecuteW(None, w!("runas"), &HSTRING::from(&target), None, None, SW_SHOWNORMAL);
+        let done = ShellExecuteW(None, w!("runas"), &HSTRING::from(&target), None, &HSTRING::from(starts_in(&target).as_os_str()), SW_SHOWNORMAL);
         if done.0 as usize <= 32 {
             crate::log::line(&format!("could not open as administrator (code {}): {target}", done.0 as usize));
         }
@@ -347,7 +353,7 @@ pub fn open(target: String, reveal: bool) {
         let done = if reveal {
             ShellExecuteW(None, None, w!("explorer.exe"), &HSTRING::from(format!("/select,\"{target}\"")), None, SW_SHOWNORMAL)
         } else {
-            ShellExecuteW(None, None, &HSTRING::from(&target), None, None, SW_SHOWNORMAL)
+            ShellExecuteW(None, None, &HSTRING::from(&target), None, &HSTRING::from(starts_in(&target).as_os_str()), SW_SHOWNORMAL)
         };
         if done.0 as usize <= 32 {
             crate::log::line(&format!("could not open (code {}): {target}", done.0 as usize));
@@ -358,6 +364,16 @@ pub fn open(target: String, reveal: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_program_starts_in_its_own_folder() {
+        let windows = PathBuf::from(windows_dir());
+        assert_eq!(starts_in(&windows.join("System32\\cmd.exe").to_string_lossy()), windows.join("System32"));
+        let home = PathBuf::from(std::env::var_os("USERPROFILE").unwrap());
+        for target in ["shell:AppsFolder\\Chrome", "ms-settings:display", "C:\\no\\such.exe", "explorer.exe", &windows_dir()] {
+            assert_eq!(starts_in(target), home, "{target}");
+        }
+    }
 
     #[test]
     fn settings_go_on_under_their_new_names() {

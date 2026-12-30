@@ -10,7 +10,7 @@ use crate::theme::Theme;
 
 pub const NAME: &str = "folder";
 
-const CELL_W: f32 = 78.0;
+const CELL_W: f32 = 96.0;
 const CELL_H: f32 = 74.0;
 const ICON: f32 = 32.0;
 pub const TITLE: Hit = (1, 0);
@@ -46,7 +46,7 @@ impl Module for Folder {
 
     fn button(&self, _: &mut Gfx, _: &Theme, _: Rect, _: &Facts, _: bool) {}
 
-    fn label(&self, _: &Facts) -> String {
+    fn label(&self, _: &Facts, _: f32) -> String {
         String::new()
     }
 

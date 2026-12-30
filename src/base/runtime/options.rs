@@ -35,8 +35,6 @@ pub enum Opt {
     Desktops,
     /// Button on the dock for the programs that come with WinPerch.
     Tools,
-    /// Button on the dock for quick settings.
-    Quick,
     /// Bars on the dock that move with the sound.
     Wave,
     /// Their height, width, density, pace, colour (accent, rainbow, plain, own), solidity and whether deep notes stand in
@@ -66,7 +64,7 @@ pub enum Opt {
 pub const OWN_BARS: u32 = 3;
 
 /// (option, name in the settings file, how many states, first state)
-const ALL: [(Opt, &str, u32, u32); 34] = [
+const ALL: [(Opt, &str, u32, u32); 33] = [
     (Opt::Day, "perch-date", 2, 1),
     (Opt::Seconds, "perch-seconds", 2, 0),
     (Opt::Music, "perch-music", 2, 1),
@@ -85,8 +83,7 @@ const ALL: [(Opt, &str, u32, u32); 34] = [
     (Opt::Badges, "dock-badges", 2, 1),
     (Opt::Names, "dock-names", 2, 1),
     (Opt::Desktops, "dock-desktops", 2, 1),
-    (Opt::Tools, "dock-apps", 2, 1),
-    (Opt::Quick, "dock-quick-settings", 2, 1),
+    (Opt::Tools, "dock-apps", 2, 0),
     (Opt::Wave, "dock-sound-bars", 2, 0),
     (Opt::WaveHeight, "sound-bars-height", 3, 1),
     (Opt::WaveWidth, "sound-bars-width", 3, 1),

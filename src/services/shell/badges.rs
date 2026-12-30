@@ -2,7 +2,7 @@
 //! is only read; the notification text is not looked at, only its app and time are taken.
 
 use crate::service::{News, Outbox, spawn};
-use crate::{log, sys};
+use crate::{disk, log};
 use std::collections::HashMap;
 use std::ffi::{CStr, CString, c_char, c_int, c_void};
 use std::path::{Path, PathBuf};
@@ -114,8 +114,11 @@ fn start(rx: Receiver<Cmd>) {
     spawn("notification counts", move || {
         let Some(file) = std::env::var_os("LOCALAPPDATA").map(|d| PathBuf::from(d).join("Microsoft\\Windows\\Notifications\\wpndatabase.db")) else { return Ok(()) };
         let kept = log::dir().join("seen.txt");
-        let mut seen = Seen::read(&std::fs::read_to_string(&kept).unwrap_or_default(), now());
-        sys::write_safely(&kept, &seen.write());
+        let old = disk::read(&kept);
+        let mut seen = Seen::read(old.as_deref().unwrap_or_default(), now());
+        if old.is_some() {
+            disk::write(&kept, &seen.write());
+        }
         let (mut rows, mut stamp, mut told) = (Vec::new(), None, Counts::new());
         let mut silent = false;
         loop {
@@ -142,12 +145,12 @@ fn start(rx: Receiver<Cmd>) {
             match rx.recv_timeout(crate::quiet::pace(LOOK)) {
                 Ok(Cmd::Seen(ids)) => {
                     if seen.saw(&ids, &rows) {
-                        sys::write_safely(&kept, &seen.write());
+                        disk::write(&kept, &seen.write());
                     }
                 }
                 Ok(Cmd::Bell) => {
                     seen.apps.insert(BELL.into(), now());
-                    sys::write_safely(&kept, &seen.write());
+                    disk::write(&kept, &seen.write());
                 }
                 Ok(Cmd::Look) | Err(RecvTimeoutError::Timeout) => {}
                 Err(RecvTimeoutError::Disconnected) => return Ok(()),

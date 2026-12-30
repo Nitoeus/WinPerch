@@ -97,11 +97,9 @@ pub fn start(out: Outbox) {
 
 /// Asks GitHub. False if there was no answer.
 fn check() -> bool {
-    {
-        let n = now();
-        if matches!(n.state, State::Checking | State::Downloading { .. }) {
-            return true;
-        }
+    let was = now().state.clone();
+    if matches!(was, State::Checking | State::Downloading { .. }) {
+        return true;
     }
     set(State::Checking);
     let page = HSTRING::from(format!("/{REPO}/releases/latest"));
@@ -113,10 +111,15 @@ fn check() -> bool {
         }
         Err(e) => {
             log::line(&format!("could not look for updates: {e}"));
-            set(State::CheckFailed);
+            set(unanswered(was));
             false
         }
     }
+}
+
+/// A version found before is still there when GitHub does not answer this time.
+fn unanswered(was: State) -> State {
+    if matches!(was, State::Available(_) | State::Failed(..)) { was } else { State::CheckFailed }
 }
 
 fn of_tag(page: &str) -> Option<Version> {
@@ -138,22 +141,30 @@ pub fn open_page(v: Version) {
     sys::open(format!("https://github.com/{REPO}/releases/tag/v{v}"), false);
 }
 
-/// Downloads and checks the installer, then starts it. The installer closes WinPerch cleanly and opens it again.
+/// Downloads and checks the installer, then starts it. The installer closes WinPerch cleanly and opens it again; if it
+/// ends while we are still here, nothing was installed.
 pub fn install(v: Version) {
     if !installed() {
         return open_page(v);
     }
     set(State::Downloading { version: v, done: 0, whole: 0 });
     std::thread::spawn(move || {
-        let started = download(v).and_then(|setup| {
-            let args = ["/SILENT", "/SUPPRESSMSGBOXES", "/NORESTART"];
-            Command::new(setup).args(args).spawn().map(drop).map_err(|e| e.to_string())
-        });
-        if let Err(e) = started {
-            log::line(&format!("could not update to {v}: {e}"));
-            set(State::Failed(v, e));
-        }
+        let args = ["/SILENT", "/SUPPRESSMSGBOXES", "/NORESTART"];
+        let ended = download(v).and_then(|setup| Command::new(setup).args(args).status().map_err(|e| e.to_string()));
+        let why = ended.map_or_else(|e| e, |s| refused(s.code()));
+        log::line(&format!("could not update to {v}: {why}"));
+        set(State::Failed(v, why));
     });
+}
+
+/// What to tell when the installer has ended without closing WinPerch.
+fn refused(code: Option<i32>) -> String {
+    /// It could not begin: something of ours stayed open. See `PrepareToInstall` in installer.iss.
+    const NOT_READY: [i32; 2] = [7, 8];
+    match code {
+        Some(c) if NOT_READY.contains(&c) => i18n::t("update.still_open").into(),
+        c => i18n::tf("update.setup_ended", &[("code", &c.unwrap_or(-1))]),
+    }
 }
 
 fn folder() -> PathBuf {
@@ -198,6 +209,23 @@ mod tests {
         assert_eq!(v("1.2.0").to_string(), "1.2.0");
         assert!(["", "1.2", "1.2.3.4", "1.2.3-beta", "../1.2.3"].iter().all(|t| Version::parse(t).is_none()));
         assert!(Version::parse(CURRENT).is_some());
+    }
+
+    #[test]
+    fn a_version_found_before_is_not_forgotten() {
+        let v = Version::parse("9.0.0").unwrap();
+        for was in [State::Available(v), State::Failed(v, "404".into())] {
+            assert_eq!(unanswered(was.clone()), was);
+        }
+        for was in [State::Unknown, State::Latest, State::CheckFailed] {
+            assert_eq!(unanswered(was), State::CheckFailed);
+        }
+    }
+
+    #[test]
+    fn an_installer_that_gave_up_says_why() {
+        assert_eq!((refused(Some(7)), refused(Some(8))), (i18n::t("update.still_open").into(), i18n::t("update.still_open").into()));
+        assert!(refused(Some(4)).contains('4') && refused(None) != refused(Some(7)));
     }
 
     #[test]

@@ -15,13 +15,13 @@
 - **Önizleme:** İmleç açık bir uygulamada durunca pencerelerinin canlı görüntüsü çıkar.
 - **Arka plan uygulamaları:** Ok düğmesi tepsi simgelerini gösterir; tek, çift ve sağ tık uygulamaya iletilir.
 - **Her ekran:** Her monitörün kendi dock'u vardır. Arka plan uygulamaları yalnız ana ekrandadır.
-- **Ses:** Dock üstünde fare tekerleği sesi değiştirir, hoparlöre sağ tık sessize alır, sol tık ses panelini açar: çıkış aygıtı (açılır liste) ve uygulamaların sesi.
+- **Hızlı ayarlar:** Sağdaki ağ, ses, mikrofon ve pil işaretleri tek düğmedir. Panelinde Wi-Fi, Bluetooth, mikrofon, koyu tema, gece ışığı (Windows'un kendi ayarını açar), WinPerch ayarları, ses ve ekran izin veriyorsa o ekranın parlaklığı durur. Mikrofon işaretine sağ tık mikrofonu kapatır ya da açar; kapalıyken üstünde kırmızı nokta durur.
+- **Ses:** Dock üstünde fare tekerleği sesi değiştirir, hoparlöre sağ tık sessize alır. Hızlı ayarlarda sesin yanındaki ok ses sayfasını açar: çıkış aygıtı (açılır liste) ve uygulamaların sesi.
+- **Ağ:** Hızlı ayarlarda Wi-Fi düğmesindeki ok bağlantıyı, Wi-Fi anahtarını ve yakındaki ağları açar. Kayıtlı ağa tıklayınca bağlanır; yeni ağın parolası Windows'un kendi penceresinde yazılır.
 - **Ses çubukları:** Kapalı gelir; açılınca ses çalarken dock'un üstünde sese göre oynar: ortada baslar, iki uçta tizler (istenirse baslar solda). Yalnızca hoparlörden çalanı ölçer, mikrofonu dinlemez, kayıt tutmaz; tam ekran oyunda durur. Ayarlar, **Ses çubukları** bölümünden açılır; yüksekliği, sıklığı, kalınlığı, hareketi, rengi, saydamlığı ve basların yeri önizlemeye bakarak seçilir; Renk satırındaki **Özel** renk seçiciyi açar. Dock'un boş yerine sağ tık da bu bölümü açar.
-- **Hızlı ayarlar:** Bluetooth, koyu tema, mikrofon ve gece ışığı düğmeleri. Mikrofon kapalıyken simgesinde kırmızı nokta durur. Pil simgesi de bunu açar; dock'taki düğmesi Ayarlar, Dock bölümünden kapatılır.
-- **Ağ:** Ağ simgesi bağlantıyı, Wi-Fi anahtarını ve yakındaki Wi-Fi ağlarını açar. Kayıtlı ağa tıklayınca bağlanır; yeni ağın parolası Windows'un kendi penceresinde yazılır.
 - **Bildirimler:** Zil, Windows'un bildirimlerini listeler. Tıklayınca uygulaması açılır, çarpı siler, **Temizle** hepsini siler.
 - **Sanal masaüstleri:** Her nokta bir masaüstüdür, uzun olanı açık olandır. Tıklayınca geçiş, yeni masaüstü ve kapatma paneli açılır. Ayarlar, Dock bölümünden kapatılır.
-- **WinPerch uygulamaları:** Hesap, Paint, Notlar, Resim, Saat ve Alıntı'yı açan düğme. Ayarlar, Dock bölümünden kapatılır.
+- **WinPerch uygulamaları:** Hesap, Paint, Notlar, Resim, Saat ve Alıntı'yı açan düğme. Kapalı gelir; Ayarlar, Dock bölümünden açılır.
 - **Takvim:** Saate tıklayınca açılır.
 - **Güncelleme işareti:** Yalnızca yeni bir WinPerch sürümü çıkınca görünür, güncelleme sayfasını açar.
 - **Masaüstü:** En sağdaki ince çizgi masaüstünü gösterir; bir daha tıklayınca pencereler geri gelir. Sürüklenen dosya ya da klasör üstünde kısa süre tutulunca da masaüstü açılır, oraya bırakılabilir.
@@ -37,13 +37,13 @@ Ctrl+Shift+Enter ya da Ctrl+Shift basılıyken tıklamak programı yönetici ola
 Birim ve döviz de çevrilir: `20 dolar kaç tl`, `5 mil km`, `100 f c`, `2 bin euro dolar`.
 
 - **Ana sayfa**: sabitlenenler, klasörler, son bir ayda eklenen programlar ve son dosyalar.
-- **Tüm programlar**: harflere göre dizilidir; sağdaki harf o bölüme götürür.
+- **Tüm programlar**: sağ üstteki düğme açar; harflere göre dizilidir, sağdaki harf o bölüme götürür.
 - **Klasör**: Yeni klasör düğmesiyle ya da bir programı ötekinin üstüne bırakarak oluşur. İçinde Program ekle düğmesi vardır,
   adına tıklayınca ad değişir. Programı geri okunun üstüne bırakmak klasörden çıkarır.
 - **Sağ tık**: Başlat'a ya da dock'a sabitler, klasöre ekler, yönetici olarak çalıştırır, dosya konumunu açar, Windows'un program kaldırma sayfasını açar. Dosyanın yolunu kopyalar.
-- **Özelleştirme**: sağ üstteki fırça düğmesi ya da dock'ta boş yere sağ tık açar. Simge boyutu, menünün eni ve boyu, açılış sayfası,
+- **Özelleştirme**: arama kutusundaki fırça ya da dock'ta boş yere sağ tık açar. Simge boyutu, menünün eni ve boyu, açılış sayfası,
   simge adları, son eklenenler, son dosyalar ve klasör kısayolları seçilir.
-- **Alt satır**: hesap, bu bilgisayar, belgeler, indirilenler, resimler, Geri Dönüşüm Kutusu, Windows ayarları ve güç düğmeleri.
+- **Alt satır**: hesap, bu bilgisayar, belgeler, indirilenler, resimler, Geri Dönüşüm Kutusu, Windows ayarları ve güç düğmesi: kilitle, uyku, yeniden başlat, kapat.
 
 Mağaza uygulamalarının kurulum tarihi bilinmez: WinPerch'un ilk çalışmasından sonra görünenler yeni sayılır.
 
@@ -52,7 +52,7 @@ Bunun için bir klavye kancası kurulur: yalnız tek başına basılan Win tuşu
 
 ## WinPerch uygulamaları
 
-Dock'taki uygulamalar düğmesinde, Perch'ün Uygulamalar sayfasında, başlangıç menüsünde ve aramada dururlar; dock'a da sabitlenirler. Kendi pencerelerinde çalışırlar, kapalıyken bellek kullanmazlar.
+Perch'ün Uygulamalar sayfasında, başlangıç menüsünde ve aramada dururlar, dock'a da sabitlenirler. Dock'a hepsini açan bir düğme de konabilir (Ayarlar, Dock). Kendi pencerelerinde çalışırlar, kapalıyken bellek kullanmazlar.
 
 - **WinPerch Hesap**: tuşlarla ya da klavyeyle dört işlem, yüzde, parantez, üs ve karekök. Enter sonucu yazar, Ctrl+C kopyalar, Esc temizler.
   Son 50 işlem sağda durur, tıklayınca o sonuçla devam edilir; pencere kapanınca silinir.
@@ -72,7 +72,7 @@ Dock'taki uygulamalar düğmesinde, Perch'ün Uygulamalar sayfasında, başlang�
 - **WinPerch Resim**: klasördeki resimleri ok tuşlarıyla gezdirir. Tekerlek yakınlaştırır, sürüklemek kaydırır; R ve L döndürür, C kırpar,
   P resmi Paint'e gönderir. Kaydederken nereye yazılacağını sorar. Kaydedilen dosyada çekim yeri ve tarihi gibi fotoğraf bilgileri kalmaz;
   hareketli GIF'in yalnızca ilk karesi görünür.
-- **WinPerch Saat**: alarm, turlu kronometre ve dünya saatleri. Alarmı Perch çalar: Saat penceresi kapalı olabilir ama WinPerch açık olmalıdır.
+- **WinPerch Saat**: alarm (üstte saat ve sıradaki alarm yazar), turlu kronometre ve dünya saatleri. Alarmı Perch çalar: Saat penceresi kapalı olabilir ama WinPerch açık olmalıdır.
   Tam ekran oyunda 20 saniye ses verir, balonu oyundan çıkınca gösterir. Bilgisayar kapalıyken ya da uykudayken çalmaz, kaçan alarm sonradan bildirilir.
 - **WinPerch Alıntı**: alanı ya da pencereyi, tek ekranı ya da bütün ekranları hemen veya 3, 5, 10 saniye sonra alır. Ekran görüntüleri klasöründeki son altı resmi listeler:
   düzenle, kopyala, yazısını al, klasörde göster. Ekrandan renk de seçer. Ok tuşları resim seçer, Enter düzenler, Ctrl+C kopyalar, Esc geri sayımdan vazgeçer ya da pencereyi kapatır.
@@ -84,8 +84,8 @@ Kurulumsuz sürümde kayıt ilk **Seç** ile yapılır; klasörü silmeden önce
 
 ## Ses karıştırıcı
 
-Her uygulamanın sesi ayrı ayarlanır, simgesine tıklayınca susar. Solda sesin çıkacağı aygıt seçilir. Perch'ün
-hızlı ayarlarındaki **Ses** başlığından açılır. Aynı ayarlar dock'taki hoparlörde de vardır.
+Her uygulamanın sesi ayrı ayarlanır, simgesine tıklayınca susar. Solda sesin çıkacağı aygıt seçilir.
+Perch'te ya da dock'ta, hızlı ayarlardaki sesin yanındaki ok açar.
 
 ## Ayarlar
 
@@ -95,7 +95,7 @@ Perch'ün dişli sayfasında, tepsi menüsünde ya da dock'un boş yerine sağ t
 - **Perch**: gün, saniye ve müzik gösterimi, açılış hızı ya da yalnız tıklayınca açılma, ilk sayfa, büyütülmüş pencerede çizgi, Perch ya da gizli.
 - **Balonlar**: ses, parça, bildirim, Caps Lock, bağlantı ve pil balonları ayrı ayrı; balon süresi.
 - **Sekmeler**: Perch'ün üstünde hangi sayfaların görüneceği (tıkla) ve sırası (sürükle).
-- **Dock**: biçim, otomatik gizlenme, simge büyümesi, önizleme, bildirim sayıları, uygulama adları.
+- **Dock**: biçim, otomatik gizlenme, simge büyümesi, önizleme, bildirim sayıları, uygulama adları ve üstündeki düğmeler.
 - **Ses çubukları**: dock'un üstündeki çubukların görünümü ve hareketi, canlı önizlemeyle.
 - **Ekranlar**: her monitör için Perch ve dock ayrı ayrı.
 - **Genel**: Windows ile başlama, Win tuşu, ekran alıntısı tuşları, oyun modu, 12/24 saat, döviz kurları, animasyon hızı, dil (Sistem, English, Türkçe).
@@ -125,7 +125,7 @@ Dosyayı ekranın üst ortasındaki Perch'e sürükleyip bırakın, biçimi seç
 
 | Tür | Olabileceği biçimler |
 |---|---|
-| Resim | PNG, JPG, PDF (birden çok resim tek PDF olur), TIFF, BMP |
+| Resim | PNG, JPG, PDF (birden çok resim tek PDF olur), TIFF, BMP. TIFF dosyasının bütün sayfaları çevrilir: tek PDF'e ya da bir klasör dolusu resme |
 | Ses | MP3, M4A, WAV, FLAC |
 | Video | MP4, MP4 720p, MP3, M4A, WAV |
 | PDF | JPG, PNG (her sayfa ayrı resim) |
@@ -159,13 +159,13 @@ Alınan yerin kenarlarında parlayan beyaz ışık görüntünün kaydedildiğin
 | Ara | Alt+Space (doluysa Ctrl+Alt+Space). Enter açar, Ctrl+Enter klasörde gösterir, Ctrl+Shift+Enter yönetici olarak çalıştırır, sağ tık ötekileri gösterir, Esc kapatır |
 | Ses | Ses tuşları ya da Müzik sayfasının üstünde fare tekerleği |
 | Pano | Kopyalanan son 30 yazı ve resim (en çok 8 resim). Tıklayınca öndeki uygulamaya yapışır. Raptiye kalıcı yapar, ötekiler yalnız bellekte tutulur |
-| Liste | "çay 5 dk", "yarın 9:30 dişçi", "kira cuma" yazınca zamanı gelince hatırlatır |
-| Takvim | Günün altındaki noktalar listedeki işlerdir. Güne tıkla, + ile o güne ekle. Tekerlek ayı değiştirir |
+| Yapılacaklar | "çay 5 dk", "yarın 9:30 dişçi", "kira cuma" yazınca zamanı gelince hatırlatır |
+| Takvim | Günün altındaki noktalar yapılacaklardır. Güne tıkla, + ile o güne ekle. Tekerlek ayı değiştirir |
 
 Tam ekran oyun ve videoda gizlenir, ekran alıntısı tuşları dışındaki kısayollarını bırakır. Büyütülmüş pencerede ince çizgiye iner.
 Windows'un açık ya da koyu temasını izler.
 
-Ayarlar, Ekranlar bölümünden her ekranda gösterilebilir. Liste, pano ve zamanlayıcı bütün ekranlarda ortaktır; arama ve ayarlar
+Ayarlar, Ekranlar bölümünden her ekranda gösterilebilir. Yapılacaklar, pano ve zamanlayıcı bütün ekranlarda ortaktır; arama ve ayarlar
 imlecin olduğu ekranda açılır.
 
 Kapalıyken saati ve günü, müzik çalarken kapağı ve çalan sese göre oynayan çubukları gösterir.

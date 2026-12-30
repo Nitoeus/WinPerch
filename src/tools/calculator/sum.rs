@@ -70,25 +70,30 @@ impl Sum {
         (self.fresh, self.failed, self.first) = (false, false, None);
     }
 
-    /// Result of what is on the line so far.
+    /// Result of what is on the line so far; none for a number that is its own.
     pub fn result(&self) -> Option<Answer> {
-        match &self.first {
-            Some((text, value)) if begins_with(&self.input, text, self.marks) => calc::go_on(&self.input, self.marks, value.abs()),
-            _ => calc::answer(&self.input, self.marks),
-        }
+        self.total().filter(|a| a.sum != a.shown)
+    }
+
+    fn total(&self) -> Option<Answer> {
+        let first = self.first.as_ref().filter(|(text, _)| begins_with(&self.input, text, self.marks));
+        calc::total(&self.input, self.marks, first.map(|(_, value)| value.abs()))
     }
 
     pub fn finish(&mut self) {
         if self.fresh || self.input.trim().is_empty() {
             return;
         }
-        let Some(a) = self.result() else {
+        let Some(a) = self.total() else {
             self.failed = true;
             return;
         };
         self.show(&a);
-        self.past.insert(0, a);
-        self.past.truncate(MOST);
+        // A number that is its own result is nothing to look back at.
+        if a.sum != a.shown {
+            self.past.insert(0, a);
+            self.past.truncate(MOST);
+        }
     }
 
     fn show(&mut self, a: &Answer) {
@@ -160,6 +165,16 @@ mod tests {
         assert_eq!(typed(&mut s, "1/3="), "0,3333333333");
         s.erase();
         assert_eq!(typed(&mut s, "*3="), "0,999999999");
+    }
+
+    #[test]
+    fn a_number_alone_is_its_own_result() {
+        let mut s = Sum::new(calc::COMMA);
+        assert!(typed(&mut s, "5") == "5" && s.result().is_none());
+        assert_eq!((typed(&mut s, "=").as_str(), s.failed, s.fresh, s.past.len()), ("5", false, true, 0));
+        assert_eq!(typed(&mut s, "+1="), "6");
+        assert_eq!((typed(&mut s, "50%=").as_str(), s.failed, s.past.len()), ("0,5", false, 2));
+        assert_eq!(s.shown, ("50%".into(), "0,5".into()));
     }
 
     #[test]

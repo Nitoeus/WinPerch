@@ -87,7 +87,8 @@ pub struct Scene<'a> {
     pub hover: Option<Part>,
     /// The last deletion can be undone.
     pub undo: bool,
-    pub failed: bool,
+    /// What did not work.
+    pub trouble: Option<&'static str>,
 }
 
 pub fn list(size: (f32, f32)) -> Rect {
@@ -189,9 +190,7 @@ pub fn draw(g: &mut Gfx, t: &Theme, s: &Scene, page: &mut Page) {
         g.stroke(find, R_MEDIUM, 1.0, t.accent().a(0.7));
     }
     g.icon('\u{E721}', Rect::new(find.x + 8.0, find.y, 22.0, find.h), 130, t.dim);
-    if s.find.is_empty() {
-        g.text(i18n::t("tools.notes.search"), find_line(), FIND, t.dim);
-    }
+    s.find.hint(g, i18n::t("tools.notes.search"), find_line(), FIND, t.dim);
     s.find.draw(g, find_line(), FIND, t.ink, s.finding.then(|| t.accent()));
     draw_list(g, t, s);
     let c = card(s.size);
@@ -207,8 +206,8 @@ pub fn draw(g: &mut Gfx, t: &Theme, s: &Scene, page: &mut Page) {
         g.text(text, c, LABEL.align(Align::Center), t.dim);
     }
     let foot = Rect::new(c.x + 20.0, c.y + c.h - FOOT - 2.0, c.w - 40.0, FOOT);
-    if s.failed {
-        g.text(i18n::t("tools.notes.couldnt_save"), foot, SMALL, t.late);
+    if let Some(trouble) = s.trouble {
+        g.text(trouble, foot, SMALL, t.late);
     } else if s.deleted && s.chosen.is_some() {
         g.text(i18n::t("tools.notes.thirty_days"), foot, SMALL, t.dim);
     } else if let Some(due) = s.due.as_ref().filter(|_| s.chosen.is_some()) {
@@ -235,9 +234,7 @@ fn draw_when(g: &mut Gfx, t: &Theme, s: &Scene, typed: &Input, understood: Optio
     plate::card(g, t, r, R_LARGE);
     g.fill(f, R_MEDIUM, t.veil.a(0.06));
     g.stroke(f, R_MEDIUM, 1.0, t.accent().a(0.7));
-    if typed.is_empty() {
-        g.text(i18n::t("tools.notes.when_example"), line, FIND, t.dim);
-    }
+    typed.hint(g, i18n::t("tools.notes.when_example"), line, FIND, t.dim);
     typed.draw(g, line, FIND, t.ink, Some(t.accent()));
     let below = Rect::new(line.x, f.y + f.h + 5.0, r.w - 40.0, 24.0);
     match understood {
@@ -256,8 +253,7 @@ fn draw_list(g: &mut Gfx, t: &Theme, s: &Scene) {
             continue;
         }
         if s.chosen == Some(c.id) {
-            plate::card(g, t, r, R_MEDIUM);
-            g.fill(Rect::new(r.x, r.y + 16.0, 3.0, r.h - 32.0), 1.5, t.accent());
+            plate::chosen(g, t, r, R_MEDIUM);
         } else if s.hover == Some(Part::Row(i)) {
             g.fill(r, R_MEDIUM, t.hover());
         }
@@ -355,7 +351,7 @@ fn button(g: &mut Gfx, t: &Theme, s: &Scene, r: Rect, p: Part) {
         }
         Part::Desk => {
             if s.on_desk {
-                g.fill(r, R_MEDIUM, t.accent().a(0.22));
+                plate::chosen(g, t, r.inset(1.5), R_MEDIUM);
             }
             shine(g);
             g.icon(if s.on_desk { '\u{E840}' } else { '\u{E718}' }, r, 145, if s.on_desk { t.accent() } else { t.ink });
@@ -366,7 +362,7 @@ fn button(g: &mut Gfx, t: &Theme, s: &Scene, r: Rect, p: Part) {
         }
         Part::Bell => {
             if s.due.is_some() {
-                g.fill(r, R_MEDIUM, t.accent().a(0.22));
+                plate::chosen(g, t, r.inset(1.5), R_MEDIUM);
             }
             shine(g);
             g.icon('\u{EA8F}', r, 145, if s.due.is_some() { t.accent() } else { t.ink });
@@ -426,12 +422,12 @@ pub struct Small {
     pub active: bool,
     pub writing: bool,
     pub top: bool,
-    pub failed: bool,
+    pub trouble: Option<&'static str>,
     pub due: Option<String>,
 }
 
 pub fn draw_sticky(g: &mut Gfx, t: &Theme, s: &Small, page: &mut Page) {
-    if s.active || s.failed {
+    if s.active || s.trouble.is_some() {
         for (r, tab) in tabs(s.size) {
             if s.hover == Some(tab) {
                 g.fill(r, R_SMALL, t.hover());
@@ -449,16 +445,15 @@ pub fn draw_sticky(g: &mut Gfx, t: &Theme, s: &Small, page: &mut Page) {
         Some(Tab::Open) => Some(i18n::t("tools.notes.all")),
         Some(Tab::Top) => Some(i18n::t("tools.notes.keep_on_top")),
         Some(Tab::Off) => Some(i18n::t("tools.notes.off_desk")),
-        None if s.failed => Some(i18n::t("tools.notes.couldnt_save")),
-        None => s.due.as_deref(),
+        None => s.trouble.or(s.due.as_deref()),
     };
-    let bell = s.due.is_some() && s.hover.is_none() && !s.failed;
+    let bell = s.due.is_some() && s.hover.is_none() && s.trouble.is_none();
     if bell {
         g.icon('\u{EA8F}', Rect::new(14.0, 0.0, 16.0, sticky::BAR), 105, t.accent());
     }
     let x = if bell { 34.0 } else { 14.0 };
     if let Some(name) = name {
-        g.text(name, Rect::new(x, 0.0, s.size.0 - x - 96.0, sticky::BAR), SMALL, if s.failed && s.hover.is_none() { t.late } else { t.dim });
+        g.text(name, Rect::new(x, 0.0, s.size.0 - x - 96.0, sticky::BAR), SMALL, if s.trouble.is_some() && s.hover.is_none() { t.late } else { t.dim });
     }
     let paper = Rect::new(14.0, sticky::BAR + 2.0, s.size.0 - 28.0, s.size.1 - sticky::BAR - 14.0);
     page.draw(g, paper, &look(t, s.writing));
@@ -488,7 +483,7 @@ pub mod tests {
     }
 
     fn scene<'a>(cards: &'a [Card], find: &'a Input) -> Scene<'a> {
-        Scene { size: SIZE, find, finding: false, cards, top: 0.0, chosen: Some(1), deleted: false, deleted_count: 2, color: 1, on_desk: true, due: None, when: None, hover: None, undo: false, failed: false }
+        Scene { size: SIZE, find, finding: false, cards, top: 0.0, chosen: Some(1), deleted: false, deleted_count: 2, color: 1, on_desk: true, due: None, when: None, hover: None, undo: false, trouble: None }
     }
 
     #[test]
@@ -541,7 +536,7 @@ pub mod tests {
                     "notes-find" => (s.find, s.finding, s.cards, s.chosen, s.color, s.undo) = (&some, true, &cards[5..6], Some(6), 3, true),
                     "notes-small" => (s.size, s.top, s.hover) = (LEAST, 70.0, Some(Part::Desk)),
                     "notes-empty" => {
-                        (s.cards, s.color, s.on_desk, s.failed) = (&[], 0, false, true);
+                        (s.cards, s.color, s.on_desk, s.trouble) = (&[], 0, false, Some(i18n::t("tools.notes.couldnt_save")));
                         page = Page::new("");
                     }
                     _ => page.select_all(),
@@ -561,7 +556,7 @@ pub mod tests {
                     let all = Rect::new(0.0, 0.0, sticky::SIZE.0, sticky::SIZE.1);
                     g.body(all, 14.0, 0.0, glass(&t).a(1.0));
                     g.fill(all, 14.0, tint(&t, TEXTS[i].1));
-                    let s = Small { size: sticky::SIZE, hover: active.then_some(Tab::Top), active, writing: active, top: active, failed: false, due: (!active).then(|| "yarın 09:00".into()) };
+                    let s = Small { size: sticky::SIZE, hover: active.then_some(Tab::Top), active, writing: active, top: active, trouble: None, due: (!active).then(|| "yarın 09:00".into()) };
                     draw_sticky(g, &t, &s, &mut Page::new(TEXTS[i].0));
                 });
             }

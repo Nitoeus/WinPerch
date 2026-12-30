@@ -117,10 +117,9 @@ fn draw_part(g: &mut Gfx, t: &Theme, s: &Scene, r: Rect, part: Part) {
         Part::Kind(i) => {
             let on = s.convert.kind == i;
             if on {
-                plate::card(g, t, r, R_MEDIUM);
-                g.fill(Rect::new(r.x, r.y + r.h / 2.0 - 9.0, 3.0, 18.0), 1.5, t.accent());
-            } else if over {
-                g.fill(r, R_MEDIUM, t.hover());
+                plate::chosen(g, t, r, R_MEDIUM);
+            } else {
+                plate::hover(g, t, r, R_MEDIUM, over);
             }
             g.text(KINDS[i].usual()[1].sign, Rect::new(r.x + 8.0, r.y, 50.0, r.h), SIGN.align(Align::Center), t.accent());
             g.text(KINDS[i].name(), Rect::new(r.x + 68.0, r.y, r.w - 76.0, r.h), if on { STRONG } else { HEADING }, t.ink);

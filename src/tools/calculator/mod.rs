@@ -10,7 +10,7 @@ use crate::own::Own;
 use crate::popup::{self, Row, Spot};
 use crate::rates::{self, Rates};
 use crate::window::Program;
-use crate::{calc, clips, i18n, options, sys};
+use crate::{calc, clips, i18n, keys, options, sys};
 use convert::Convert;
 use std::sync::Arc;
 use sum::Sum;
@@ -148,7 +148,7 @@ impl Calculator {
     }
 
     fn key(&mut self, key: VIRTUAL_KEY) {
-        let ctrl = unsafe { GetKeyState(VK_CONTROL.0 as i32) } < 0;
+        let ctrl = keys::ctrl();
         if key == VK_TAB && ctrl {
             return self.open(!self.converting);
         }
@@ -211,10 +211,11 @@ impl Calculator {
         self.frame.dirty = true;
     }
 
-    fn scroll(&mut self, up: bool) {
+    /// `up`: rows towards the newest.
+    fn scroll(&mut self, up: i32) {
         let last = self.sum.past.len().saturating_sub(view::PAST_SHOWN);
-        self.top = if up { self.top.saturating_sub(1) } else { (self.top + 1).min(last) };
-        self.frame.dirty = true;
+        self.top = (self.top as i32 - up).clamp(0, last as i32) as usize;
+        self.frame.dirty |= up != 0;
     }
 }
 
@@ -270,7 +271,7 @@ impl Program for Calculator {
             }
             WM_CAPTURECHANGED => (self.down, self.frame.dirty) = (None, true),
             WM_RATES => (self.rates, self.frame.dirty) = (rates::now(), true),
-            WM_MOUSEWHEEL if !self.converting => self.scroll((wp.0 >> 16) as i16 > 0),
+            WM_MOUSEWHEEL if !self.converting => self.scroll(keys::notches(wp)),
             WM_KEYDOWN => self.key(VIRTUAL_KEY(wp.0 as u16)),
             WM_CHAR => {
                 if let Some(c) = char::from_u32(wp.0 as u32) {
@@ -338,10 +339,21 @@ mod tests {
             for _ in 0..30 {
                 typed(&mut c, "1+1=");
             }
-            (0..60).for_each(|_| c.on_message(WM_MOUSEWHEEL, WPARAM((-120i16 as u16 as usize) << 16), LPARAM(0)));
+            // Small turns, as of a touchpad, add up to a row.
+            let turn = |c: &mut Calculator, by: i16| c.on_message(WM_MOUSEWHEEL, WPARAM((by as u16 as usize) << 16), LPARAM(0));
+            (0..11).for_each(|_| turn(&mut c, -10));
+            assert_eq!(c.top, 0);
+            turn(&mut c, -10);
+            assert_eq!(c.top, 1);
+            (0..60).for_each(|_| turn(&mut c, -120));
             assert_eq!(c.top, 32 - view::PAST_SHOWN);
             click(&mut c, Part::Forget);
             assert!(c.sum.past.is_empty() && c.top == 0 && c.frame.gfx.is_some());
+            // AltGr is not Ctrl: AltGr+Tab leaves the page as it is.
+            crate::keys::hold(&[VK_CONTROL, VK_MENU]);
+            c.on_message(WM_KEYDOWN, WPARAM(VK_TAB.0 as usize), LPARAM(0));
+            crate::keys::hold(&[]);
+            assert!(!c.converting);
             // The page of conversions has its own line; the sum stays as it was.
             use convert_view::Part as To;
             typed(&mut c, "7+1");

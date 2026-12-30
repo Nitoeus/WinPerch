@@ -176,7 +176,6 @@ fn dock_groups(s: &Scene) -> Vec<Group> {
             vec![
                 switch(i18n::t("perch.pages.settings.virtual_desktops"), "", Opt::Desktops),
                 switch(i18n::t("dock.modules.tools.apps"), "", Opt::Tools),
-                switch(i18n::t("dock.modules.quick.quick_settings"), "", Opt::Quick),
             ],
         ),
     ];

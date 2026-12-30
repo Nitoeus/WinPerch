@@ -3,6 +3,7 @@
 [English](development.md) · **Türkçe** · [README'ye dön](../README.tr.md)
 
 `cargo test screens -- --ignored` bütün görünümleri pencere açmadan `target/screens` içine çizer.
+`WINPERCH_TEST_LANG=en` Türkçe yerine İngilizce çizer, `WINPERCH_TEST_ONLY=home,controls` yalnızca adı böyle başlayanları çizer.
 
 ## Yapı
 
@@ -18,10 +19,10 @@ src/
   dock/        çubuk, önizleme, diğer ekranlar
     mod.rs     dock penceresi, yerleşim, mesajlar
     panel.rs, menus.rs, drag.rs, naming.rs   panel, sağ tık menüleri, sürükle-bırak, klasör adı
-    modules/   dock özellikleri: arka plan, hızlı ayarlar, ağ, ses, pil, takvim, bildirim, masaüstleri, uygulamalar
+    modules/   dock özellikleri: arka plan, takvim, bildirim, masaüstleri, uygulamalar; quick/ içinde hızlı ayarlar düğmesi ve sayfaları: ağ, ses, mikrofon, pil
     start/     başlangıç menüsü
   editor/      ekran görüntüsü düzenleyicisi
-  tools/       WinPerch uygulamaları: hesap, çizim, notlar, resim, saat; ortak pencere
+  tools/       WinPerch uygulamaları: hesap, çizim, notlar, resim, saat, alıntı; ortak pencere
   perch/       Perch: ekranın üstündeki panel
     mod.rs     Perch penceresi, yerleşim, mesajlar
     alarm.rs, news.rs, input.rs, timers.rs, rest.rs, tray_icon.rs   alarm, haberler, girdi, zamanlayıcılar, dinlenme, tepsi simgesi

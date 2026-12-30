@@ -1,17 +1,17 @@
 //! The window with all the notes: list and search on the left, the chosen note on the right.
 
-use super::store::Desk;
+use super::store::{Desk, Lost};
 use super::view::{self, Card, Part, Scene};
 use super::bell;
-use super::pen::down;
 use super::writing::{T_SAVE, Writing};
 use super::{WM_ALL, WM_CHANGED, WM_JOTTED, open_sticky, with};
 use crate::input::Input;
 use crate::own::Own;
 use crate::popup::{self, Row, Spot};
-use crate::reminders::WM_REMINDERS;
+use crate::reminders::{self, WM_REMINDERS};
 use crate::tools::frame::{self, Frame, WM_MOUSELEAVE};
 use crate::window::Program;
+use crate::keys::{self, down};
 use crate::{clips, focus, i18n, sys, tasks};
 use windows::Win32::Foundation::*;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
@@ -40,8 +40,10 @@ pub struct Board {
     down: Option<Part>,
     /// A time for the reminder is being typed.
     when: Option<Input>,
-    /// The note deleted last.
-    undo: Option<u64>,
+    /// The note deleted last, and what it lost by that.
+    undo: Option<(u64, Lost)>,
+    /// The Tab key left the search: the tab it types does not go on the note.
+    left: bool,
     /// Closing was asked for once already though it could not be saved.
     warned: bool,
 }
@@ -57,7 +59,7 @@ impl Board {
 
     fn with(frame: Frame, note: u64) -> Self {
         let writing = Writing::new(frame.hwnd, note);
-        let mut b = Self { frame, writing, find: Input::default(), finding: false, deleted: false, cards: Vec::new(), top: 0.0, hover: None, down: None, when: None, undo: None, warned: false };
+        let mut b = Self { frame, writing, find: Input::default(), finding: false, deleted: false, cards: Vec::new(), top: 0.0, hover: None, down: None, when: None, undo: None, left: false, warned: false };
         b.list();
         if b.chosen().is_none() {
             match b.cards.first().map(|c| c.id) {
@@ -119,10 +121,14 @@ impl Board {
                 s.leave(id);
             });
         } else {
-            with(|s| s.delete(id));
-            self.undo = Some(id);
+            let lost = with(|s| s.delete(id));
+            if lost.due.is_some() {
+                reminders::tell();
+            }
+            self.undo = Some((id, lost));
             unsafe { SetTimer(Some(self.frame.hwnd), T_UNDO, UNDO_MS, None) };
         }
+        self.when = None;
         self.writing.touched();
         self.list();
         if self.writing.note == id
@@ -133,9 +139,16 @@ impl Board {
     }
 
     fn bring_back(&mut self, id: u64) {
-        with(|s| s.bring_back(id));
+        let lost = self.undo.take().filter(|u| u.0 == id).map_or(Lost::default(), |u| u.1);
+        with(|s| s.bring_back(id, lost));
+        if lost.due.is_some() {
+            reminders::tell();
+        }
         self.writing.touched();
-        (self.undo, self.deleted) = (None, false);
+        if lost.desk.is_some() {
+            open_sticky(id, false);
+        }
+        self.deleted = false;
         self.choose(id);
     }
 
@@ -188,7 +201,7 @@ impl Board {
             Part::Delete => self.delete(self.writing.note),
             Part::BringBack => self.bring_back(self.writing.note),
             Part::Undo => {
-                if let Some(id) = self.undo {
+                if let Some((id, _)) = self.undo {
                     self.bring_back(id);
                 }
             }
@@ -244,8 +257,8 @@ impl Board {
     }
 
     fn key(&mut self, key: VIRTUAL_KEY) {
-        let (ctrl, shift) = (down(VK_CONTROL), down(VK_SHIFT));
-        self.frame.dirty = true;
+        let (ctrl, shift) = (keys::ctrl(), down(VK_SHIFT));
+        (self.frame.dirty, self.left) = (true, false);
         match key {
             VK_N if ctrl => return self.start_new(),
             VK_F if ctrl => return self.finding = true,
@@ -258,7 +271,8 @@ impl Board {
             return self.find_key(key, ctrl);
         }
         let before = self.writing.page.text().len();
-        if let Some(g) = self.frame.gfx.as_mut().filter(|_| !self.deleted) {
+        let there = !self.deleted && self.chosen().is_some();
+        if let Some(g) = self.frame.gfx.as_mut().filter(|_| there) {
             self.writing.key(g, key, ctrl, shift);
         }
         if self.writing.page.text().len() != before {
@@ -272,11 +286,11 @@ impl Board {
                 self.find.clear();
                 self.finding = false;
             }
-            VK_RETURN | VK_TAB => self.finding = false,
+            VK_RETURN | VK_TAB => (self.finding, self.left) = (false, key == VK_TAB),
             VK_BACK => _ = self.find.erase(),
             VK_V if ctrl => {
-                if let Some(t) = clips::take_text(self.frame.hwnd.0 as isize) {
-                    self.find.write(t.lines().next().unwrap_or("").chars(), LONGEST_FIND);
+                if let Some(t) = clips::take_line(self.frame.hwnd.0 as isize) {
+                    self.find.write(t.chars(), LONGEST_FIND);
                 }
             }
             _ => _ = self.find.key(key, ctrl),
@@ -291,6 +305,9 @@ impl Board {
     }
 
     fn typed(&mut self, c: char) {
+        if std::mem::take(&mut self.left) && c == '\t' {
+            return;
+        }
         if let Some(w) = &mut self.when {
             w.write([c], LONGEST_WHEN);
             self.frame.dirty = true;
@@ -323,7 +340,7 @@ impl Board {
             when: self.when.as_ref().map(|w| (w, bell::read(w, now).map(|d| tasks::label(d, now)))),
             hover: self.hover,
             undo: self.undo.is_some(),
-            failed: self.writing.failed,
+            trouble: self.writing.trouble(),
         })
     }
 
@@ -483,6 +500,7 @@ impl Program for Board {
                 focus::bring(self.frame.hwnd);
             }
             WM_CLOSE => self.close(),
+            WM_QUERYENDSESSION => _ = self.writing.save(),
             WM_TIMER if wp.0 == T_SAVE => {
                 let failed = self.writing.failed;
                 self.writing.save();
@@ -647,7 +665,7 @@ mod tests {
             click(&mut b, Part::Set);
             let due = b.writing.due().unwrap();
             assert!(b.when.is_none() && due.rem_euclid(86_400) == 15 * 3600 && due > sys::now());
-            let kept = || crate::reminders::load(&dir);
+            let kept = || crate::reminders::load(&dir).unwrap();
             assert!(kept().len() == 1 && kept()[0].due == due && kept()[0].note == b.writing.note);
             assert!(b.writing.save());
             assert_eq!(crate::tools::note_title(&dir, b.writing.note).as_deref(), Some("Liste"));
@@ -658,6 +676,31 @@ mod tests {
             b.writing.remind(Some(due));
             click(&mut b, Part::Delete);
             assert!(kept().is_empty());
+            // Undone, the reminder is there again.
+            let list = b.undo.unwrap().0;
+            click(&mut b, Part::Undo);
+            assert!(b.writing.note == list && kept().len() == 1);
+            // Tab leaves the search and writes nothing.
+            click(&mut b, Part::Find);
+            key(&mut b, VK_TAB);
+            typed(&mut b, "\t");
+            assert!(!b.finding && !b.writing.page.text().contains('\t'));
+            typed(&mut b, "\t");
+            assert!(b.writing.page.text().contains('\t'));
+            // With AltGr a letter is typed, nothing is cut or undone.
+            let text = b.writing.page.text().to_string();
+            keys::hold(&[VK_CONTROL, VK_MENU]);
+            [VK_Z, VK_A, VK_BACK].into_iter().for_each(|k| key(&mut b, k));
+            keys::hold(&[]);
+            assert_eq!(b.writing.page.text().len(), text.len() - 1);
+            // With the last note gone there is nothing to write on.
+            while b.chosen().is_some() {
+                click(&mut b, Part::Delete);
+            }
+            let text = b.writing.page.text().to_string();
+            [VK_BACK, VK_RETURN, VK_DELETE].into_iter().for_each(|k| key(&mut b, k));
+            typed(&mut b, "olmaz");
+            assert!(b.cards.is_empty() && b.writing.page.text() == text);
             drop((b, s));
             std::fs::remove_dir_all(&dir).unwrap();
         };

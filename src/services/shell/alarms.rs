@@ -1,6 +1,6 @@
 //! Alarms. The clock changes the file, the perch rings; after either writes it tells the other to read it again.
 
-use crate::{own, sys};
+use crate::{disk, own, sys};
 use std::path::{Path, PathBuf};
 use windows::Win32::Foundation::{LPARAM, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_APP};
@@ -70,18 +70,28 @@ pub fn path() -> PathBuf {
     crate::log::dir().join("alarms.txt")
 }
 
-pub fn load(path: &Path) -> Vec<Alarm> {
-    std::fs::read_to_string(path).unwrap_or_default().lines().filter_map(from_line).collect()
+/// None if they cannot be read right now.
+pub fn load(path: &Path) -> Option<Vec<Alarm>> {
+    disk::read(path).map(|text| text.lines().filter_map(from_line).collect())
 }
 
+/// Changes the alarms on the disk, where the other may have changed them since; `all` gets what is there then.
 /// `other`: window class of the one to be told.
-pub fn save(path: &Path, all: &[Alarm], other: PCWSTR) {
-    sys::write_safely(path, &all.iter().map(to_line).collect::<String>());
-    for h in own::windows_of(other) {
+pub fn change<T>(path: &Path, all: &mut Vec<Alarm>, other: PCWSTR, f: impl FnOnce(&mut Vec<Alarm>) -> T) -> T {
+    let turn = disk::Turn::wait();
+    if let Some(now) = load(path) {
+        *all = now;
+    }
+    let old = all.clone();
+    let done = f(all);
+    let changed = *all != old && disk::write(path, &all.iter().map(to_line).collect::<String>());
+    drop(turn);
+    for h in own::windows_of(other).filter(|_| changed) {
         unsafe {
             let _ = PostMessageW(Some(h), WM_ALARMS, WPARAM(0), LPARAM(0));
         }
     }
+    done
 }
 
 fn to_line(a: &Alarm) -> String {
@@ -131,6 +141,21 @@ mod tests {
         assert_eq!(next(&all).unwrap().days, 127);
         snooze(&mut all, 7, NOW);
         assert!(all[0].on && all[0].next == NOW + 300);
+    }
+
+    /// The clock and the perch each hold the list in memory; neither may undo what the other has done.
+    #[test]
+    fn a_change_keeps_what_the_other_did() {
+        let path = std::env::temp_dir().join(format!("winperch-alarms-two-{}.txt", std::process::id()));
+        let nobody = windows::core::w!("WinPerch.Nobody");
+        let (mut clock, mut perch) = (Vec::new(), Vec::new());
+        change(&path, &mut clock, nobody, |all| all.push(alarm(15 * 60, 0)));
+        assert_eq!(change(&path, &mut perch, nobody, |all| take_due(all, NOW + 3600)).map(|r| r.0.at), Some(15 * 60));
+        // The clock has not heard yet that it rang.
+        change(&path, &mut clock, nobody, |all| all.push(Alarm { id: 8, ..alarm(16 * 60, 0) }));
+        assert_eq!(load(&path).unwrap().iter().map(|a| (a.id, a.on)).collect::<Vec<_>>(), [(7, false), (8, true)]);
+        assert_eq!(load(&path).unwrap(), clock);
+        std::fs::remove_file(&path).unwrap();
     }
 
     #[test]

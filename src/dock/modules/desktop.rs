@@ -26,7 +26,7 @@ impl Module for Desktop {
         g.fill(Rect::new(r.x + (r.w - 3.0) / 2.0, r.y + (r.h - 18.0) / 2.0, 3.0, 18.0), 1.5, t.veil.a(0.35));
     }
 
-    fn label(&self, _: &Facts) -> String {
+    fn label(&self, _: &Facts, _: f32) -> String {
         i18n::t("dock.modules.desktop.show_desktop").into()
     }
 

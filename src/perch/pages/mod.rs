@@ -221,14 +221,32 @@ pub trait Page: Sync {
     /// The slider was released.
     fn dropped(&self, _: &mut App, _: Act) {}
 
-    /// Wheel. False if it has nothing to do; then the volume changes.
-    fn scroll(&self, app: &mut App, up: bool) -> bool {
-        let Some(n) = self.rows(&app.scene) else { return false };
-        let s = &mut app.scene;
-        s.top = if up { s.top.saturating_sub(1) } else { (s.top + 1).min(n.saturating_sub(ROWS)) };
-        s.hover = None;
-        app.dirty = true;
-        true
+    /// Does the wheel belong to this page? If not it changes the volume.
+    fn wheel(&self, s: &Scene) -> bool {
+        self.rows(s).is_some()
+    }
+
+    /// Rows of the list that are seen at once.
+    fn seen(&self) -> usize {
+        ROWS
+    }
+
+    /// One notch of the wheel.
+    fn scroll(&self, app: &mut App, up: bool) {
+        let last = self.rows(&app.scene).unwrap_or(0).saturating_sub(self.seen());
+        app.roll(up, last);
+    }
+}
+
+impl App {
+    /// Moves the open list by a row; `last`: the furthest it goes.
+    fn roll(&mut self, up: bool, last: usize) {
+        let s = &mut self.scene;
+        let next = if up { s.top.saturating_sub(1) } else { (s.top + 1).min(last) };
+        if std::mem::replace(&mut s.top, next) != next {
+            s.hover = None;
+            self.dirty = true;
+        }
     }
 }
 

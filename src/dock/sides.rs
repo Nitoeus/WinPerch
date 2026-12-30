@@ -3,7 +3,7 @@
 
 use crate::dock::{Dock, keep};
 use crate::service::{News, Outbox};
-use crate::{apps, audio, badges, desks, notes, radios, sys, taskbar, wifi, window};
+use crate::{apps, audio, badges, brightness, desks, notes, radios, sys, taskbar, wifi, window};
 use std::sync::mpsc::Sender;
 use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
@@ -102,6 +102,8 @@ pub struct Wires {
     pub wifi: Sender<wifi::Cmd>,
     pub notes: Sender<notes::Cmd>,
     pub desks: Sender<desks::Cmd>,
+    /// That of the main screen; the docks of other screens have their own.
+    pub brightness: Sender<brightness::Cmd>,
 }
 
 #[cfg(test)]
@@ -111,7 +113,7 @@ impl Wires {
         fn no<T>() -> Sender<T> {
             std::sync::mpsc::channel().0
         }
-        Self { apps: no(), audio: no(), badges: no(), radios: no(), wifi: no(), notes: no(), desks: no() }
+        Self { apps: no(), audio: no(), badges: no(), radios: no(), wifi: no(), notes: no(), desks: no(), brightness: no() }
     }
 }
 
@@ -211,7 +213,7 @@ pub fn joined(screen: &str, out: Outbox) {
 /// Forwards news from the main dock's services to the other docks.
 pub fn share(n: &News) {
     use News::*;
-    if !matches!(n, Apps(_) | Counts(_) | Net(_) | Volume { .. } | Mic(_) | Mixer(_) | Radios { .. } | Wifi(_) | Notes(_) | Desktops(_)) {
+    if !matches!(n, Apps(_) | Counts(_) | Net(_) | Volume { .. } | Mic(_) | Mixer(_) | Radios { .. } | Wifi(_) | Notes(_) | Desktops(_) | Update(_)) {
         return;
     }
     let mut hub = hub();
@@ -256,5 +258,13 @@ mod tests {
         assert_eq!(mode_from(Some(1), true, false, false), Mode::Tuck);
         assert_eq!(mode_from(Some(2), false, false, false), Mode::Off);
         assert_eq!(mode_from(Some(2), true, false, false), Mode::Show);
+    }
+
+    #[test]
+    fn the_other_docks_hear_of_an_update() {
+        share(&News::Update(crate::update::State::Latest));
+        share(&News::Spectrum([0.0; crate::bands::BANDS]));
+        let last = &hub().last;
+        assert!(last.iter().any(|n| matches!(n, News::Update(_))) && !last.iter().any(|n| matches!(n, News::Spectrum(_))));
     }
 }

@@ -2,12 +2,10 @@
 //! either writes, the others read them again.
 
 use crate::own::{self, Own};
-use crate::{log, perch, sys};
-use std::path::Path;
-use windows::Win32::Foundation::{CloseHandle, HANDLE, LPARAM, WPARAM};
-use windows::Win32::System::Threading::{CreateMutexW, ReleaseMutex, WaitForSingleObject};
+use crate::{disk, perch};
+use std::path::{Path, PathBuf};
+use windows::Win32::Foundation::{LPARAM, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_APP};
-use windows::core::w;
 
 /// The reminders on the disk have changed.
 pub const WM_REMINDERS: u32 = WM_APP + 10;
@@ -22,29 +20,32 @@ pub struct Reminder {
     pub due: i64,
 }
 
-/// `dir`: folder of the notes.
-pub fn load(dir: &Path) -> Vec<Reminder> {
+pub fn path(dir: &Path) -> PathBuf {
+    dir.join(LIST)
+}
+
+/// `dir`: folder of the notes. None if they cannot be read right now.
+pub fn load(dir: &Path) -> Option<Vec<Reminder>> {
+    disk::read(&path(dir)).map(|text| lines(&text))
+}
+
+fn lines(text: &str) -> Vec<Reminder> {
     let read = |line: &str| {
         let (note, due) = line.split_once(' ')?;
         Some(Reminder { note: note.parse().ok()?, due: due.parse().ok()? })
     };
-    std::fs::read_to_string(dir.join(LIST)).unwrap_or_default().lines().filter_map(read).collect()
+    text.lines().filter_map(read).collect()
 }
 
 /// Sets the time of a note, or takes it off. A note has one at most.
 pub fn put(dir: &Path, note: u64, due: Option<i64>) {
-    let _turn = Turn::wait();
-    let mut all = load(dir);
-    let old = all.clone();
-    all.retain(|r| r.note != note);
-    all.extend(due.map(|due| Reminder { note, due }));
-    if all == old {
-        return;
-    }
-    if let Err(e) = std::fs::create_dir_all(dir) {
-        return log::line(&format!("could not save the reminders: {e}"));
-    }
-    sys::write_safely(&dir.join(LIST), &all.iter().map(|r| format!("{} {}\n", r.note, r.due)).collect::<String>());
+    disk::change(&path(dir), |text| {
+        let mut all = lines(text);
+        let old = all.clone();
+        all.retain(|r| r.note != note);
+        all.extend(due.map(|due| Reminder { note, due }));
+        if all == old { text.into() } else { all.iter().map(|r| format!("{} {}\n", r.note, r.due)).collect() }
+    });
 }
 
 pub fn next(all: &[Reminder]) -> Option<Reminder> {
@@ -60,33 +61,6 @@ pub fn tell() {
     }
 }
 
-/// Only one process at a time reads and writes the list.
-struct Turn(Option<HANDLE>);
-
-impl Turn {
-    fn wait() -> Self {
-        unsafe {
-            let mutex = CreateMutexW(None, false, w!("Local\\WinPerch.Reminders")).ok();
-            if let Some(m) = mutex {
-                // If the other one hangs, going on is better than losing the reminder.
-                WaitForSingleObject(m, 1000);
-            }
-            Self(mutex)
-        }
-    }
-}
-
-impl Drop for Turn {
-    fn drop(&mut self) {
-        if let Some(m) = self.0 {
-            unsafe {
-                let _ = ReleaseMutex(m);
-                let _ = CloseHandle(m);
-            }
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -94,6 +68,7 @@ mod tests {
     #[test]
     fn a_note_has_one_time_and_loses_it() {
         let dir = std::env::temp_dir().join(format!("winperch-reminders-{}", std::process::id()));
+        let load = |dir: &Path| load(dir).unwrap();
         assert!(load(&dir).is_empty() && next(&[]).is_none());
         put(&dir, 7, None);
         assert!(!dir.exists());
@@ -115,7 +90,7 @@ mod tests {
         std::thread::scope(|s| {
             (0..4).for_each(|t| _ = s.spawn({ let dir = &dir; move || (0..10).for_each(|i| put(dir, t * 100 + i, Some(1))) }));
         });
-        assert_eq!(load(&dir).len(), 40);
+        assert_eq!(load(&dir).unwrap().len(), 40);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

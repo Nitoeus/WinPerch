@@ -4,7 +4,9 @@
 pub mod bar;
 mod drag;
 mod fit;
+mod front;
 mod keep;
+mod launch;
 mod menus;
 mod modules;
 mod motion;
@@ -32,9 +34,10 @@ use crate::flow::Flow;
 use crate::shadow::Shadow;
 use crate::{i18n, sys};
 use crate::window::{self, FrontWatch, Program, WM_APPBAR, WM_FRONT, WM_SETTINGS, WM_SIZES, WM_START, WM_WINDOWS};
-use crate::{audio, desks, drop as drops, focus, jump, keys, log, net, notes, own, quiet, radios, size, spectrum, taskbar, theme, tray, wifi};
+use crate::{audio, brightness, desks, drop as drops, focus, jump, keys, log, net, notes, own, quiet, radios, size, spectrum, taskbar, theme, tile, tray, wifi};
 use bar::*;
 use fit::Fit;
+use launch::Launched;
 use modules::{After, Facts, Hit, desktop, folder};
 use motion::Motion;
 use room::{Room, Step};
@@ -55,8 +58,6 @@ use windows::core::{PCWSTR, w};
 
 pub const CLASS: PCWSTR = w!("WinPerch.Dock");
 
-/// How long to wait at most for a launched program's window.
-const LAUNCH: std::time::Duration = std::time::Duration::from_secs(15);
 /// How long Windows' Start may take to close.
 const TAKE_OVER: std::time::Duration = std::time::Duration::from_millis(400);
 const T_CLOCK: usize = 1;
@@ -149,6 +150,8 @@ pub struct Dock {
     /// The pressed item and where; releasing ends the click or the drag.
     down: Option<(Item, f32)>,
     down_y: f32,
+    /// The dragged pin changed places; let go without that, over itself, it was a click with a shaking hand.
+    moved: bool,
     /// Timer ticks the cursor spent away from the bar.
     far: u32,
     /// Timer ticks with the cursor away from the preview and the bar.
@@ -163,9 +166,9 @@ pub struct Dock {
     desktop_shown: bool,
     /// How many more times to look after the foreground changes, until things settle.
     settle: u32,
-    /// Program launched from here, when, and the foreground window at that moment: if its window opens
-    /// behind, it is brought forward.
-    launched: Option<(String, Instant, HWND)>,
+    /// Program launched from here: if its window opens behind, it is brought forward.
+    launched: Option<Launched>,
+    esc: panel::Esc,
     queries: u64,
     shell_hook: u32,
     real_bar: Option<isize>,
@@ -199,17 +202,21 @@ impl Dock {
         notes::start(out.clone(), rx);
         let (desks, rx) = channel();
         desks::start(out.clone(), rx);
-        let wires = Wires { apps, audio, badges, radios, wifi, notes, desks };
+        let (brightness, rx) = channel();
+        brightness::start(out.clone(), rx, None);
+        let wires = Wires { apps, audio, badges, radios, wifi, notes, desks, brightness };
         let mut d = Self::with(hwnd, None, out, news, wires);
         d._line = Some(line);
         d
     }
 
-    /// Dock of a side screen; its services are those of the main dock.
+    /// Dock of a side screen; its services are those of the main dock, except for the brightness of its own screen.
     pub fn side(hwnd: HWND, screen: String, wires: Wires) -> Self {
         let (tx, news) = channel();
         let out = Outbox { tx, hwnd: hwnd.0 as isize };
-        let mut d = Self::with(hwnd, Some(screen.clone()), out.clone(), news, wires);
+        let (brightness, rx) = channel();
+        brightness::start(out.clone(), rx, Some(screen.clone()));
+        let mut d = Self::with(hwnd, Some(screen.clone()), out.clone(), news, Wires { brightness, ..wires });
         d.start();
         sides::joined(&screen, out);
         d
@@ -244,6 +251,7 @@ impl Dock {
             hidden: false,
             down: None,
             down_y: 0.0,
+            moved: false,
             far: 0,
             away: 0,
             came_from: HWND::default(),
@@ -252,6 +260,7 @@ impl Dock {
             desktop_shown: false,
             settle: 0,
             launched: None,
+            esc: panel::Esc::default(),
             queries: 0,
             shell_hook: 0,
             real_bar: None,
@@ -506,7 +515,7 @@ impl Dock {
         }
         self.motion.width.target = l.bar.w;
         self.motion.follow(&self.scene, &l);
-        self.motion.pop.aim(l.panel.map(|p| (p, RADIUS)).or(l.menu.map(|p| (p, MENU_RADIUS))), l.bar, self.scene.style.radius());
+        self.motion.pop.aim(l.panel.or(l.menu).map(|p| (p, MENU_RADIUS)), l.bar, self.scene.style.radius());
         let over = self.scene.hover.is_some_and(|h| !h.floats());
         self.motion.lens.target = over as u8 as f32;
         if !sys::animated() {
@@ -712,16 +721,19 @@ impl Dock {
                 self.taking_over = Some(Instant::now());
                 return self.timer(T_FRONT, 150);
             }
-            if self.scene.front != front.0 as isize {
+            let leader = self.leader(front);
+            if self.scene.front != leader {
                 // Notifications that came while an app was in front have been seen too.
                 self.saw();
-                self.scene.front = front.0 as isize;
+                self.scene.front = leader;
                 self.saw();
-                self.scene.calling.retain(|w| *w != front.0 as isize);
+                self.scene.calling.retain(|w| *w != leader);
                 self.open_panel(None);
                 self.wake();
             }
-            if self.own_windows && self.apply_apps() {
+            self.check_launched();
+            // The order must not change while dragging.
+            if self.own_windows && self.scene.drag.is_none() && self.apply_apps() {
                 self.wake();
                 self.set_region();
             }
@@ -750,14 +762,6 @@ impl Dock {
                     }
                 }
             }
-        }
-    }
-
-    /// The foreground app's notifications were seen.
-    fn saw(&self) {
-        let front = self.scene.apps.iter().flat_map(|a| a.each()).find(|a| a.windows.contains(&self.scene.front));
-        if let (None, Some(a)) = (&self.side, front) {
-            let _ = self.wires.badges.send(badges::Cmd::Seen(a.ids.clone()));
         }
     }
 
@@ -806,10 +810,11 @@ impl Dock {
     }
 
     fn press_app(&mut self, a: apps::App) {
+        let front = unsafe { GetForegroundWindow() };
         match a.windows[..] {
-            [] => self.launch(a.target),
+            [] => self.launch(a.target, front),
             // Not counted as in front while a menu is open or when minimised on its own.
-            [one] if unsafe { GetForegroundWindow().0 as isize == one && !IsIconic(HWND(one as _)).as_bool() } => unsafe {
+            [one] if self.leader(front) == one && !unsafe { IsIconic(HWND(one as _)) }.as_bool() => unsafe {
                 let _ = ShowWindowAsync(HWND(one as _), SW_MINIMIZE);
             },
             // Cycles through the foreground app's windows in turn (the last is the oldest).
@@ -833,27 +838,6 @@ impl Dock {
             return self.set_region();
         }
         self.open_panel(Some(i));
-    }
-
-    fn launch(&mut self, target: String) {
-        open(&target);
-        self.launched = Some((target, Instant::now(), unsafe { GetForegroundWindow() }));
-    }
-
-    /// The launched program's window arrived. If the user switched elsewhere meanwhile, it is left alone.
-    fn check_launched(&mut self) {
-        let Some((target, at, front)) = &self.launched else { return };
-        let window = self.app(target).and_then(|a| a.windows.first().copied());
-        let late = at.elapsed() > LAUNCH;
-        if let Some(h) = window.filter(|_| !late) {
-            let now = unsafe { GetForegroundWindow() };
-            if now == *front || now == self.hwnd || now.is_invalid() {
-                activate(h);
-            }
-        }
-        if window.is_some() || late {
-            self.launched = None;
-        }
     }
 
     fn close_preview(&mut self) {
@@ -958,17 +942,14 @@ impl Program for Dock {
                         // The order must not change while dragging; the new one comes on release.
                         News::Apps(_) if self.scene.drag.is_some() => continue,
                         // While the slider is held, late values must not make it jitter.
-                        News::Volume { .. } | News::Mixer(_) if self.sliding().is_some() => continue,
-                        News::Hits { query, hits } => {
-                            if let Some(m) = self.scene.menu.as_mut().filter(|m| m.query == query) {
-                                (m.hits, m.loaded) = (hits, true);
-                                self.dirty = true;
-                            }
+                        News::Volume { .. } | News::Mixer(_) | News::Brightness(_) if self.sliding().is_some() => continue,
+                        News::Hits { query, hits, more } => {
+                            self.menu_found(query, hits, more);
                             continue;
                         }
                         News::Catalog { query, all } => {
-                            if let Some(m) = self.scene.menu.as_mut().filter(|m| m.query == query) {
-                                m.fill(all);
+                            if let Some(m) = &mut self.scene.menu {
+                                m.fill(query, all);
                                 self.dirty = true;
                             }
                             continue;
@@ -998,6 +979,8 @@ impl Program for Dock {
                         News::Apps(apps) => {
                             self.all_apps = apps;
                             self.apply_apps();
+                            // A dialog may have come before the window of its app was known.
+                            self.scene.front = self.leader(HWND(self.scene.front as _));
                             self.check_launched();
                             self.saw();
                         }
@@ -1035,11 +1018,14 @@ impl Program for Dock {
                 }
                 self.down = self.item_at(lp).map(|i| (i, lp.0 as i16 as f32 / self.scale));
                 self.down_y = (lp.0 >> 16) as i16 as f32 / self.scale;
+                self.moved = false;
                 self.hold_down(self.down.map(|d| d.0));
                 unsafe { SetCapture(self.hwnd) };
                 self.slide(lp.0 as i16 as f32 / self.scale);
             }
             WM_LBUTTONUP => {
+                // A press here is not one outside, even if the mouse is gone by the next look.
+                popup::clicks();
                 unsafe {
                     let _ = ReleaseCapture();
                 }
@@ -1052,6 +1038,13 @@ impl Program for Dock {
                     m.drop_drag();
                     self.scene.hover = None;
                     self.dirty = true;
+                } else if let Some(from) = self.scene.drag.filter(|n| !self.moved && self.item_at(lp) == Some(Item::App(*n))) {
+                    self.scene.drag = None;
+                    self.forget_aim();
+                    self.dirty = true;
+                    // A list that came during the drag was not taken.
+                    let _ = self.wires.apps.send(apps::Cmd::Refresh);
+                    self.press(Item::App(from));
                 } else if let Some(from) = self.scene.drag.take() {
                     let order = self.scene.apps.iter().filter(|a| a.pinned).map(|a| a.target.clone()).collect();
                     let _ = self.wires.apps.send(apps::Cmd::Order(order));
@@ -1078,34 +1071,38 @@ impl Program for Dock {
                 }
             }
             WM_MOUSEWHEEL => {
-                let notches = (wp.0 >> 16) as i16 as f32 / 120.0;
+                let turned = (wp.0 >> 16) as i16 as f32 / 120.0;
                 if let Some(m) = &mut self.scene.menu {
-                    m.scroll(-notches * 88.0);
+                    m.scroll(-turned * 88.0);
                     self.dirty = true;
                     return;
                 }
+                let rows = -keys::notches(wp) as i64;
                 // Over the bar the wheel always changes the volume.
                 let hover = match self.scene.hover {
                     Some(Item::Panel(h)) => Some(h),
                     _ => None,
                 };
                 let on_bar = self.scene.hover.is_some_and(|h| !h.floats());
-                let done = self.scene.sheet.is_some_and(|i| !on_bar && self.scene.modules[i].scroll(if notches > 0.0 { -1 } else { 1 }, hover, &self.scene.facts));
+                let done = self.scene.sheet.is_some_and(|i| !on_bar && self.scene.modules[i].scroll(rows, hover, &self.scene.facts));
                 if done {
                     self.dirty = true;
                 } else {
-                    let _ = self.wires.audio.send(audio::Cmd::Step(notches * 0.02));
+                    let _ = self.wires.audio.send(audio::Cmd::Step(turned * 0.02));
                 }
             }
             WM_RBUTTONUP => {
+                popup::clicks();
                 self.close_preview();
-                match self.item_at(lp) {
+                let item = self.item_at(lp);
+                let on = item.map_or(0.0, |i| self.layout().on(i, lp.0 as i16 as f32 / self.scale));
+                match item {
                     Some(Item::App(i)) => {
                         if let Some(a) = self.scene.apps.get(i).cloned() {
                             self.menu(a, false);
                         }
                     }
-                    Some(Item::Module(i)) if self.scene.modules[i].right_click() => {}
+                    Some(Item::Module(i)) if self.scene.modules[i].right_click(&self.scene.facts, on) => {}
                     Some(Item::Panel(hit)) => self.press_panel(hit, true),
                     Some(Item::Menu(part)) => self.right_menu(part),
                     Some(Item::Start) => self.system_menu(),
@@ -1117,9 +1114,16 @@ impl Program for Dock {
                     self.scene.apps.get(i).iter().filter(|a| !a.is_folder()).for_each(|a| open(&a.target));
                 }
             }
-            WM_KEYDOWN if self.name_key(VIRTUAL_KEY(wp.0 as u16)) => {}
+            // Esc held down is one press: what is under the thing it closed stays open.
+            WM_KEYDOWN if wp.0 == VK_ESCAPE.0 as usize && lp.0 & 1 << 30 != 0 => {}
+            WM_KEYDOWN => {
+                let key = VIRTUAL_KEY(wp.0 as u16);
+                self.esc.heard |= key == VK_ESCAPE;
+                if !self.name_key(key) {
+                    self.menu_key(key);
+                }
+            }
             WM_CHAR if self.name_char(wp.0 as u32) => {}
-            WM_KEYDOWN => self.menu_key(VIRTUAL_KEY(wp.0 as u16)),
             WM_CHAR => self.menu_char(wp.0 as u32),
             WM_ACTIVATE if wp.0 & 0xffff == WA_INACTIVE as usize => {
                 self.end_naming(true);
@@ -1145,6 +1149,7 @@ impl Program for Dock {
             WM_TIMER if wp.0 == T_LAYOUT => {
                 self.stop_timer(T_LAYOUT);
                 self.lay_out(true);
+                let _ = self.wires.brightness.send(brightness::Cmd::Find);
                 if self.side.is_none() {
                     sides::sync(&self.wires);
                 }

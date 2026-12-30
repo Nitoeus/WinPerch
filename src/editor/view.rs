@@ -5,6 +5,7 @@ use crate::i18n;
 use crate::image::Pixels;
 use crate::marks::Shape;
 use crate::measure::R_MEDIUM;
+use crate::plate;
 use crate::theme::{Theme, glass};
 
 const PAD: f32 = 14.0;
@@ -126,13 +127,13 @@ fn button(g: &mut Gfx, t: &Theme, s: &Scene, r: Rect, part: Part) {
     }
     let (chosen, main) = (part == Part::Tool(s.tool), part == Part::Save);
     let faint = part == Part::Undo && !s.marked;
-    let plate = match () {
+    let ground = match () {
         _ if main => t.accent().a(if over { 1.0 } else { 0.9 }),
-        _ if chosen => t.veil.a(0.16),
+        _ if chosen => plate::tint(t),
         _ if over && !faint => t.veil.a(0.12),
         _ => t.veil.a(0.05),
     };
-    g.fill(r, R_MEDIUM, plate);
+    g.fill(r, R_MEDIUM, ground);
     let ink = if main { t.surface } else if faint { t.dim.a(0.4) } else { t.ink };
     let (icon, name) = face(part);
     if name.is_empty() {

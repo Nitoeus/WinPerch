@@ -184,6 +184,6 @@ mod tests {
             let _ = windows::Win32::System::WinRT::RoInitialize(windows::Win32::System::WinRT::RO_INIT_MULTITHREADED);
         }
         std::fs::create_dir_all("target/screens").unwrap();
-        std::fs::write("target/screens/flash.png", crate::image::encode_png(960, 540, &px).unwrap()).unwrap();
+        std::fs::write("target/screens/flash.png", crate::packed::encode_png(960, 540, &px).unwrap()).unwrap();
     }
 }

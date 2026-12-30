@@ -9,7 +9,7 @@ use crate::alarms::{self, Alarm, WM_ALARMS};
 use crate::input::Input;
 use crate::own::{self, Own};
 use crate::window::Program;
-use crate::{i18n, log, perch, sys};
+use crate::{clips, i18n, keys, log, perch, sys};
 use std::path::{Path, PathBuf};
 use view::{Edit, Field, Part, Scene, Tab};
 use watch::Watch;
@@ -38,7 +38,8 @@ pub struct Clock {
     top: usize,
     hover: Option<Part>,
     down: Option<Part>,
-    foot: String,
+    /// When the next alarm rings.
+    next: String,
     /// The minute on the screen.
     minute: i64,
 }
@@ -65,7 +66,7 @@ impl Clock {
             top: 0,
             hover: None,
             down: None,
-            foot: String::new(),
+            next: String::new(),
             minute: 0,
         };
         c.read_alarms();
@@ -84,30 +85,34 @@ impl Clock {
             search: self.search.as_ref().map(|(t, f)| (t, &f[..])),
             top: self.top,
             hover: self.hover,
-            foot: &self.foot,
+            next: &self.next,
         }
     }
 
     fn read_alarms(&mut self) {
-        self.alarms = alarms::load(&self.home.join("alarms.txt"));
+        if let Some(all) = alarms::load(&self.home.join("alarms.txt")) {
+            self.alarms = all;
+        }
         self.alarms.sort_by_key(|a| a.at);
         self.alarms_changed();
     }
 
-    fn save_alarms(&mut self) {
+    /// The perch may have rung one of them since they were read.
+    fn change_alarms(&mut self, f: impl FnOnce(&mut Vec<Alarm>)) {
+        alarms::change(&self.home.join("alarms.txt"), &mut self.alarms, perch::CLASS, f);
         self.alarms.sort_by_key(|a| a.at);
-        alarms::save(&self.home.join("alarms.txt"), &self.alarms, perch::CLASS);
         self.alarms_changed();
     }
 
     fn alarms_changed(&mut self) {
         self.top = self.top.min(self.last_top());
-        self.foot = match alarms::next(&self.alarms) {
+        self.next = match alarms::next(&self.alarms) {
             None => String::new(),
             // Nobody is there to ring it.
             Some(_) if own::windows_of(perch::CLASS).next().is_none() => i18n::t("tools.clock.nobody_rings").into(),
             Some(a) => match (a.next - sys::now() + 59) / 60 {
                 m if m < 1440 => i18n::tf("tools.clock.rings_in", &[("time", &cities::span(m.max(1)))]),
+                m if m < 2880 => i18n::t("tools.clock.rings_in_day").into(),
                 m => i18n::tf("tools.clock.rings_in_days", &[("n", &(m / 1440))]),
             },
         };
@@ -158,14 +163,16 @@ impl Clock {
                 self.edit = Some(Edit { id: Some(a.id), hour: a.at / 60, minute: a.at % 60, days: a.days, name: a.name.clone().into(), field: Field::Hour, typed: 0 });
             }
             Part::Switch(i) => {
-                let a = &mut self.alarms[i];
-                if a.on { a.on = false } else { a.set(sys::now()) }
-                self.save_alarms();
+                let (id, on) = (self.alarms[i].id, self.alarms[i].on);
+                self.change_alarms(|all| {
+                    if let Some(a) = all.iter_mut().find(|a| a.id == id) {
+                        if on { a.on = false } else { a.set(sys::now()) }
+                    }
+                });
             }
             Part::Remove(usize::MAX) => {
                 if let Some(id) = self.edit.take().and_then(|e| e.id) {
-                    self.alarms.retain(|a| a.id != id);
-                    self.save_alarms();
+                    self.change_alarms(|all| all.retain(|a| a.id != id));
                 }
             }
             Part::Remove(i) => {
@@ -234,15 +241,20 @@ impl Clock {
         let id = e.id.unwrap_or(watch::now() as u64);
         let mut a = Alarm { id, at: e.hour * 60 + e.minute, days: e.days, on: true, next: 0, name: e.name.trim().into() };
         a.set(sys::now());
-        match self.alarms.iter_mut().find(|o| o.id == id) {
+        self.change_alarms(|all| match all.iter_mut().find(|o| o.id == id) {
             Some(old) => *old = a,
-            None => self.alarms.push(a),
-        }
-        self.save_alarms();
+            None => all.push(a),
+        });
     }
 
-    fn key(&mut self, key: VIRTUAL_KEY) {
-        let ctrl = unsafe { GetKeyState(VK_CONTROL.0 as i32) } < 0;
+    /// `held`: it was already down and is only repeated.
+    fn key(&mut self, key: VIRTUAL_KEY, held: bool) {
+        let ctrl = keys::ctrl();
+        if ctrl && key == VK_V {
+            // Written as if it was typed.
+            let copied = clips::take_line(self.frame.hwnd.0 as isize).unwrap_or_default();
+            return copied.chars().take(NAME_MAX).for_each(|c| self.typed(c));
+        }
         if let Some(e) = &mut self.edit {
             match (key, e.field) {
                 (VK_ESCAPE, _) => return self.press(Part::Back, 0.0),
@@ -270,11 +282,16 @@ impl Clock {
                     typed.erase();
                     self.look_up();
                 }
+                VK_DELETE => {
+                    typed.key(key, ctrl);
+                    self.look_up();
+                }
                 _ => drop(typed.key(key, ctrl)),
             }
         } else {
             match key {
                 VK_ESCAPE => self.frame.close(),
+                VK_SPACE | VK_RETURN | VK_L if held => {}
                 VK_SPACE | VK_RETURN if self.tab == Tab::Watch => return self.press(Part::Turn, 0.0),
                 VK_L if self.tab == Tab::Watch => return self.press(Part::Lap, 0.0),
                 _ => {}
@@ -319,14 +336,15 @@ impl Clock {
         self.top = 0;
     }
 
-    fn wheel(&mut self, up: bool, at: (f32, f32)) {
+    /// `by`: rows, up being positive.
+    fn wheel(&mut self, by: i32, at: (f32, f32)) {
         if self.edit.is_some() {
             if let Some(Part::Field(f) | Part::Step(f, _)) = self.part_at(at) {
-                self.step(f, up);
+                (0..by.abs()).for_each(|_| self.step(f, by > 0));
             }
             return;
         }
-        self.top = if up { self.top.saturating_sub(1) } else { (self.top + 1).min(self.last_top()) };
+        self.top = self.top.saturating_add_signed(-by as isize).min(self.last_top());
         self.hover = self.part_at(at);
         self.frame.dirty = true;
     }
@@ -369,8 +387,8 @@ impl Program for Clock {
                 }
             }
             WM_CAPTURECHANGED => self.down = None,
-            WM_MOUSEWHEEL => self.wheel((wp.0 >> 16) as i16 > 0, self.frame.at_screen(lp)),
-            WM_KEYDOWN => self.key(VIRTUAL_KEY(wp.0 as u16)),
+            WM_MOUSEWHEEL => self.wheel(keys::notches(wp), self.frame.at_screen(lp)),
+            WM_KEYDOWN => self.key(VIRTUAL_KEY(wp.0 as u16), lp.0 >> 30 & 1 == 1),
             WM_CHAR => {
                 if let Some(c) = char::from_u32(wp.0 as u32) {
                     self.typed(c);
@@ -437,12 +455,12 @@ mod tests {
             write(&mut c, "Okul 1");
             key(&mut c, VK_BACK);
             key(&mut c, VK_RETURN);
-            let saved = alarms::load(&home.join("alarms.txt"));
+            let saved = alarms::load(&home.join("alarms.txt")).unwrap();
             assert!(saved == c.alarms && saved.len() == 1);
             assert_eq!((saved[0].at, saved[0].days, &*saved[0].name, saved[0].on), (6 * 60 + 46, 1, "Okul", true));
-            assert!(saved[0].next > sys::now() && !c.foot.is_empty());
+            assert!(saved[0].next > sys::now() && !c.next.is_empty());
             click(&mut c, Part::Switch(0));
-            assert!(!c.alarms[0].on && c.foot.is_empty());
+            assert!(!c.alarms[0].on && c.next.is_empty());
             // Changed, not doubled; giving up changes nothing.
             click(&mut c, Part::Alarm(0));
             write(&mut c, "23");
@@ -454,7 +472,7 @@ mod tests {
             assert_eq!((c.alarms.len(), c.alarms[0].at, c.alarms[0].on), (1, 1439, true));
             click(&mut c, Part::Alarm(0));
             click(&mut c, Part::Remove(usize::MAX));
-            assert!(c.alarms.is_empty() && alarms::load(&home.join("alarms.txt")).is_empty());
+            assert!(c.alarms.is_empty() && alarms::load(&home.join("alarms.txt")).unwrap().is_empty());
             // The stopwatch goes on in a new window.
             click(&mut c, Part::Tab(Tab::Watch));
             click(&mut c, Part::Turn);
@@ -463,6 +481,11 @@ mod tests {
             let again = Watch::load(&home.join("stopwatch.txt"));
             assert!(again.running() && again.laps.len() == 1 && again.total(watch::now()) >= 30);
             key(&mut c, VK_SPACE);
+            assert!(!c.watch.running());
+            // Held down it repeats; that is one press.
+            for _ in 0..3 {
+                c.on_message(WM_KEYDOWN, WPARAM(VK_SPACE.0 as usize), LPARAM(1 << 30));
+            }
             assert!(!c.watch.running());
             click(&mut c, Part::Clear);
             assert!(c.watch.fresh());
@@ -475,6 +498,13 @@ mod tests {
                 click(&mut c, Part::Pick(0));
             }
             assert!(c.world.len() == n + 1 && cities::load(&home.join("cities.txt")) == c.world);
+            // Deleting forward looks again too.
+            click(&mut c, Part::Add);
+            write(&mut c, "dub");
+            key(&mut c, VK_HOME);
+            [VK_DELETE; 3].into_iter().for_each(|k| key(&mut c, k));
+            assert_eq!(c.search.as_ref().map(|(t, found)| (t.len(), found.len())), Some((0, cities::CITIES.len())));
+            key(&mut c, VK_ESCAPE);
             click(&mut c, Part::Remove(0));
             assert!(c.world.len() == n && c.frame.gfx.is_some());
             drop(c);

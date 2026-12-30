@@ -24,7 +24,7 @@ impl Dock {
         if let Some(i) = self.scene.apps.iter().position(|a| a.target == target) {
             return self.above(Some(Item::App(i)));
         }
-        let (Spot::At(p) | Spot::Above(p)) = Spot::cursor();
+        let p = Spot::cursor().point();
         Spot::Above(POINT { y: p.y - (10.0 * self.scale) as i32, ..p })
     }
 

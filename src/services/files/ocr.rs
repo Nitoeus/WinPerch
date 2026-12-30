@@ -1,7 +1,7 @@
 //! Reads the text in a picture with Windows' own recogniser. Works offline; the picture goes nowhere.
 
 use crate::service::{News, Outbox};
-use crate::{clips, i18n, image, log};
+use crate::{clips, i18n, image, log, packed};
 use std::path::PathBuf;
 use windows::Graphics::Imaging::{BitmapPixelFormat, SoftwareBitmap};
 use windows::Media::Ocr::OcrEngine;
@@ -33,7 +33,7 @@ fn read(w: u32, h: u32, px: &[u8]) -> std::result::Result<String, Fail> {
 
 fn recognise(engine: &OcrEngine, size: (u32, u32), px: &[u8]) -> Result<String> {
     let to = wanted(size, OcrEngine::MaxImageDimension()?);
-    let scaled = if to == size { None } else { Some(image::resize(size, px, to)?) };
+    let scaled = if to == size { None } else { Some(packed::resize(size, px, to)?) };
     let writer = DataWriter::new()?;
     writer.WriteBytes(scaled.as_deref().unwrap_or(px))?;
     let bitmap = SoftwareBitmap::CreateCopyFromBuffer(&writer.DetachBuffer()?, BitmapPixelFormat::Bgra8, to.0 as i32, to.1 as i32)?;
@@ -67,7 +67,7 @@ pub fn start(path: PathBuf, out: Outbox) {
         unsafe {
             let _ = RoInitialize(RO_INIT_MULTITHREADED);
         }
-        let opened = std::fs::read(&path).map_err(|e| e.to_string()).and_then(|b| image::decode(&b).map_err(|e| e.to_string()));
+        let opened = std::fs::read(&path).map_err(|e| e.to_string()).and_then(|b| packed::decode(&b).map_err(|e| e.to_string()));
         let (icon, title) = match opened {
             Ok((w, h, px)) => copy(out.hwnd, w, h, &px),
             Err(e) => {

@@ -2,14 +2,14 @@
 //! if another process got the last input (games listen to the mouse all the time); an always-on-top
 //! full-screen game can also cover the window brought forward.
 
-use crate::{log, window};
+use crate::{apps, log, mixer, window};
 use std::sync::atomic::{AtomicIsize, AtomicU32, Ordering::Relaxed};
 use std::time::Duration;
 use windows::Win32::Foundation::{HWND, RECT};
 use windows::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute};
 use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow};
 use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentProcessId, GetCurrentThreadId};
-use windows::Win32::UI::Input::KeyboardAndMouse::{INPUT, INPUT_MOUSE, SendInput};
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, INPUT, INPUT_MOUSE, SendInput};
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 /// Sequence of the latest request: when a new one comes the old one is dropped.
@@ -21,13 +21,18 @@ pub fn bring(h: HWND) {
         let turn = TURN.fetch_add(1, Relaxed) + 1;
         WANTED.store(h.0 as isize, Relaxed);
         let before = GetForegroundWindow().0 as isize;
-        if IsIconic(h).as_bool() {
-            let _ = ShowWindowAsync(h, SW_RESTORE);
-        }
+        // Presses before this one do not count as going elsewhere.
+        touched();
+        // Refused if the window belongs to a program running as administrator.
+        let refused = IsIconic(h).as_bool() && !ShowWindowAsync(h, SW_RESTORE).as_bool();
         ask(h);
+        // A test has its windows on a hidden desktop; the thread would look at the user's own one.
+        if cfg!(test) {
+            return;
+        }
         let h = h.0 as isize;
         // A stuck app must not stall the UI.
-        std::thread::spawn(move || follow(HWND(h as _), HWND(before as _), turn));
+        std::thread::spawn(move || follow(HWND(h as _), HWND(before as _), turn, refused));
     }
 }
 
@@ -49,7 +54,42 @@ fn ask(h: HWND) {
     }
 }
 
-fn follow(h: HWND, before: HWND, turn: u32) {
+/// Where the foreground is while a window is awaited.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Place {
+    /// The window itself or a dialog it opened.
+    Chosen,
+    /// Still where it was, nowhere, or with us.
+    Before,
+    Elsewhere,
+}
+
+#[derive(PartialEq, Debug)]
+enum Step {
+    Arrived,
+    Again,
+    LeaveIt,
+}
+
+/// `closed`: the window is still minimised. `came`: it was in front already. `touched`: a key or a mouse button was
+/// pressed since; without that, a window elsewhere came by itself and does not count as the user's choice.
+fn step(at: Place, closed: bool, came: bool, touched: impl FnOnce() -> bool) -> Step {
+    match at {
+        _ if closed && came => Step::LeaveIt,
+        Place::Chosen if !closed => Step::Arrived,
+        Place::Elsewhere if came || touched() => Step::LeaveIt,
+        _ => Step::Again,
+    }
+}
+
+/// Was a key or a mouse button pressed since the last call?
+fn touched() -> bool {
+    // All of them are asked: one left out would be told next time.
+    (1..255).filter(|k| unsafe { GetAsyncKeyState(*k) } & 1 != 0).count() > 0
+}
+
+fn follow(h: HWND, before: HWND, turn: u32, refused: bool) {
+    let mut came = false;
     for (n, wait) in [40, 80, 150, 250, 400].into_iter().enumerate() {
         std::thread::sleep(Duration::from_millis(wait));
         unsafe {
@@ -57,36 +97,58 @@ fn follow(h: HWND, before: HWND, turn: u32) {
                 return;
             }
             let now = GetForegroundWindow();
-            if arrived(now, h, before) {
-                if !uncover(h, n >= 3) && n > 0 {
-                    return;
+            let closed = IsIconic(h).as_bool();
+            match step(place(now, h, before), closed, came, touched) {
+                Step::Arrived => {
+                    came = true;
+                    if !uncover(h, n >= 3) && n > 0 {
+                        return;
+                    }
                 }
-            } else if now.is_invalid() || now == before || process(now) == GetCurrentProcessId() {
-                if n == 0 { ask(h) } else { force(h, now) }
-            } else {
-                // The user switched to another window meanwhile.
-                return;
+                Step::Again if n == 0 => ask(h),
+                // A slow program is still opening its window: asked twice, a maximised one would shrink.
+                Step::Again => force(h, now, !closed || refused),
+                Step::LeaveIt => return,
             }
         }
     }
-    if !arrived(unsafe { GetForegroundWindow() }, h, before) {
-        log::line("could not bring the window to the front");
+    let (now, closed) = unsafe { (GetForegroundWindow(), IsIconic(h).as_bool()) };
+    if place(now, h, before) != Place::Chosen || closed {
+        let stuck = unsafe { IsHungAppWindow(h) }.as_bool();
+        log::line(&format!("could not bring {} to the front: minimised {closed}, refused {refused}, not answering {stuck}, in front {}", program(h), program(now)));
     }
 }
 
-fn process(h: HWND) -> u32 {
+/// File name of the window's program, for the log.
+fn program(h: HWND) -> String {
+    let path = mixer::exe(process(h)).unwrap_or_default();
+    path.rsplit('\\').next().filter(|n| !n.is_empty()).unwrap_or("an unknown program").to_string()
+}
+
+pub fn process(h: HWND) -> u32 {
     let mut pid = 0;
     unsafe { GetWindowThreadProcessId(h, Some(&mut pid)) };
     pid
 }
 
-/// Is the window itself or a dialog it opened in front?
-fn arrived(now: HWND, h: HWND, before: HWND) -> bool {
-    now == h || (!now.is_invalid() && now != before && process(now) == process(h))
+fn place(now: HWND, h: HWND, before: HWND) -> Place {
+    if now == h {
+        return Place::Chosen;
+    }
+    if now.is_invalid() || now == before {
+        return Place::Before;
+    }
+    // The desktop and the taskbar share their process with File Explorer, and Store apps share one with each other.
+    let shared = || matches!(apps::class_of(now).as_str(), "Progman" | "WorkerW" | "Shell_TrayWnd" | "Shell_SecondaryTrayWnd" | "ApplicationFrameWindow");
+    if unsafe { GetAncestor(now, GA_ROOTOWNER) } == h || (process(now) == process(h) && !shared()) {
+        return Place::Chosen;
+    }
+    if process(now) == unsafe { GetCurrentProcessId() } { Place::Before } else { Place::Elsewhere }
 }
 
-/// Attaches to the input queue of the foreground app and gets permission on its behalf.
-fn force(h: HWND, now: HWND) {
+/// Attaches to the input queue of the foreground app and gets permission on its behalf. `switch`: as a last resort asks
+/// as Alt+Tab does, which also opens a minimised window.
+fn force(h: HWND, now: HWND, switch: bool) {
     unsafe {
         // To attach, this thread needs a queue too.
         let _ = PeekMessageW(&mut MSG::default(), None, 0, 0, PM_NOREMOVE);
@@ -97,7 +159,7 @@ fn force(h: HWND, now: HWND) {
         if joined {
             let _ = AttachThreadInput(me, other, false);
         }
-        if GetForegroundWindow() != h {
+        if switch && (GetForegroundWindow() != h || IsIconic(h).as_bool()) {
             SwitchToThisWindow(h, true);
         }
     }
@@ -150,6 +212,21 @@ mod tests {
     use super::*;
     use windows::Win32::System::StationsAndDesktops::{CreateDesktopW, DESKTOP_CONTROL_FLAGS, SetThreadDesktop};
     use windows::core::w;
+
+    #[test]
+    fn only_the_user_calls_a_window_off() {
+        let (yes, no) = (|| true, || false);
+        assert_eq!(step(Place::Chosen, false, false, no), Step::Arrived);
+        // In front but still minimised: not there yet.
+        assert_eq!(step(Place::Chosen, true, false, no), Step::Again);
+        // A window that came by itself does not end it; one the user went to does.
+        assert_eq!(step(Place::Elsewhere, false, false, no), Step::Again);
+        assert_eq!(step(Place::Elsewhere, false, false, yes), Step::LeaveIt);
+        // It had come: what follows is its own or the user's doing. A game taking the front back is not.
+        assert_eq!(step(Place::Elsewhere, false, true, no), Step::LeaveIt);
+        assert_eq!(step(Place::Chosen, true, true, no), Step::LeaveIt);
+        assert_eq!(step(Place::Before, false, true, yes), Step::Again);
+    }
 
     /// Runs on its own hidden desktop; does not touch the user's windows.
     #[test]

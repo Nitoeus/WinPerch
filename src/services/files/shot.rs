@@ -1,11 +1,11 @@
 //! Screenshot: area, window or screen. Saved as PNG to the Pictures folder and put on the clipboard.
 //! Selection is done over a frozen image of the screen.
 
-use crate::image::Pixels;
 use super::{duplicate, flash};
+use crate::image::Pixels;
+use crate::own::{self, Own};
 use crate::service::{News, Outbox};
-use crate::i18n;
-use crate::{clips, focus, image, log, sides};
+use crate::{apps, clips, editor, focus, i18n, image, log, packed, sides};
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -17,12 +17,11 @@ use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::Com::CoTaskMemFree;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::SystemInformation::GetLocalTime;
-use windows::Win32::System::Threading::GetCurrentProcessId;
 use windows::Win32::System::WinRT::{RO_INIT_MULTITHREADED, RoInitialize};
 use windows::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture, SetFocus, VK_ESCAPE};
 use windows::Win32::UI::Shell::{FOLDERID_Pictures, FOLDERID_Screenshots, KF_FLAG_CREATE, SHGetKnownFolderPath};
 use windows::Win32::UI::WindowsAndMessaging::*;
-use windows::core::{BOOL, PCWSTR, Result, w};
+use windows::core::{BOOL, Error, PCWSTR, Result, w};
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum What {
@@ -40,6 +39,8 @@ pub enum What {
 pub struct Shot {
     pub path: PathBuf,
     pub look: Arc<Pixels>,
+    /// It is on the clipboard too.
+    pub copied: bool,
 }
 
 /// Box the thumbnail fits in.
@@ -77,6 +78,7 @@ pub(super) fn on_own_thread<T: 'static>(name: &'static str, out: Outbox, work: i
     };
     std::thread::Builder::new().name(name.into()).spawn(work).inspect_err(|_| BUSY.store(false, Ordering::SeqCst)).is_ok()
 }
+
 /// None if cancelled.
 fn take(what: What, owner: isize) -> Result<Option<Shot>> {
     let all = whole();
@@ -84,7 +86,7 @@ fn take(what: What, owner: isize) -> Result<Option<Shot>> {
     let (canvas, part) = match what {
         What::Screen(i) | What::Game(i) => {
             // The main screen is not taken in place of a screen removed meanwhile.
-            let r = sides::sorted().get(i).map(|s| s.rect).ok_or_else(|| windows::core::Error::new(E_FAIL, "no such screen"))?;
+            let r = sides::sorted().get(i).map(|s| s.rect).ok_or_else(|| Error::new(E_FAIL, "no such screen"))?;
             let from_card = || duplicate::grab(r).inspect_err(|e| log::line(&format!("the graphics card gave no picture, copying the screen: {e}"))).ok();
             let card = if matches!(what, What::Game(_)) { from_card().filter(|c| !c.is_black()) } else { None };
             (card.map_or_else(|| Canvas::grab(r), Ok)?, r)
@@ -105,11 +107,12 @@ fn take(what: What, owner: isize) -> Result<Option<Shot>> {
     Ok(Some(shot))
 }
 
-/// Saves as a new file and puts it on the clipboard.
+/// Puts it on the clipboard and saves it as a new file. Where `dir` cannot be written to, as when Windows guards the
+/// folder, another one is taken: what was on the screen does not come back.
 pub fn keep(dir: &Path, stem: &str, owner: isize, w: u32, h: u32, px: &[u8]) -> Result<Shot> {
-    let path = save(dir, stem, w, h, px)?;
-    copy(owner, w, h, px);
-    Ok(Shot { path, look: small(w, h, px, LOOK) })
+    let copied = copy(owner, w, h, px);
+    let path = save_somewhere(&[dir.into(), folder(), std::env::temp_dir()], stem, &packed::encode_png(w, h, px)?)?;
+    Ok(Shot { path, look: small(w, h, px, LOOK), copied })
 }
 
 pub(super) fn whole() -> RECT {
@@ -228,22 +231,40 @@ fn name() -> String {
     format!("WinPerch {:04}-{:02}-{:02} {:02}.{:02}.{:02}", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond)
 }
 
-fn save(dir: &Path, stem: &str, w: u32, h: u32, px: &[u8]) -> Result<PathBuf> {
+/// In the first of the folders that takes it.
+fn save_somewhere(dirs: &[PathBuf], stem: &str, png: &[u8]) -> Result<PathBuf> {
+    let mut failed = Error::from_hresult(E_FAIL);
+    for dir in dirs {
+        match save(dir, stem, png) {
+            Ok(path) => return Ok(path),
+            Err(e) => {
+                log::line(&format!("could not save a picture in {}: {e}", dir.display()));
+                failed = e;
+            }
+        }
+    }
+    Err(failed)
+}
+
+fn save(dir: &Path, stem: &str, png: &[u8]) -> Result<PathBuf> {
     // A second shot in the same second does not overwrite the previous one.
     let names = (1..1000).map(|n| dir.join(if n == 1 { format!("{stem}.png") } else { format!("{stem} ({n}).png") }));
     let path = names.into_iter().find(|p| !p.exists()).unwrap_or_else(|| dir.join("WinPerch.png"));
-    let png = image::encode_png(w, h, px)?;
     if let Err(e) = std::fs::write(&path, png) {
         // No half file must remain.
         let _ = std::fs::remove_file(&path);
-        return Err(windows::core::Error::new(E_FAIL, e.to_string()));
+        return Err(Error::new(E_FAIL, e.to_string()));
     }
     Ok(path)
 }
 
-/// Puts it on the clipboard so it can be pasted with Ctrl+V; if that fails the file still stays.
-fn copy(owner: isize, w: u32, h: u32, px: &[u8]) {
-    clips::give(owner, &[clips::picture(w, h, px)]);
+/// Puts it on the clipboard so it can be pasted with Ctrl+V. False if another app keeps holding that.
+fn copy(owner: isize, w: u32, h: u32, px: &[u8]) -> bool {
+    let done = clips::give(owner, &[clips::picture(w, h, px)]);
+    if !done {
+        log::line("a picture was not copied: the clipboard is in use");
+    }
+    done
 }
 
 /// Small version that fits `room`: each pixel is the average of the area it covers.
@@ -289,9 +310,9 @@ impl Pick {
     /// Currently selected area, in screen coordinates.
     fn area(&self) -> Option<RECT> {
         if let Some(f) = self.from {
-            let r = RECT { left: f.x.min(self.now.x), top: f.y.min(self.now.y), right: f.x.max(self.now.x), bottom: f.y.max(self.now.y) };
-            if r.right - r.left > STILL || r.bottom - r.top > STILL {
-                return Some(r);
+            if self.dragging() {
+                // The pixels at both ends belong to it.
+                return Some(RECT { left: f.x.min(self.now.x), top: f.y.min(self.now.y), right: f.x.max(self.now.x) + 1, bottom: f.y.max(self.now.y) + 1 });
             }
         }
         self.windows.iter().find(|r| unsafe { PtInRect(*r, self.now) }.as_bool()).copied()
@@ -352,6 +373,13 @@ fn choose(bright: &Canvas, main: RECT) -> Result<Option<RECT>> {
     }
 }
 
+/// Can the user mean a window of this class by a click? Not the desktop, nor the dock, the perch and what belongs to
+/// them: those reach further than what is seen of them. Our own programs are windows like any other.
+fn is_target(class: &str) -> bool {
+    let ours = || Own::of_class(class).is_some() || [own::STICKY, editor::CLASS].into_iter().any(|c| unsafe { c.to_string() }.is_ok_and(|c| c == class));
+    !matches!(class, "Progman" | "WorkerW") && (!class.starts_with("WinPerch.") || ours())
+}
+
 /// Positions of the windows visible on screen, without invisible borders and shadows.
 fn windows_on(screen: RECT) -> Vec<RECT> {
     extern "system" fn add(h: HWND, all: LPARAM) -> BOOL {
@@ -363,13 +391,11 @@ fn windows_on(screen: RECT) -> Vec<RECT> {
         let _ = EnumWindows(Some(add), LPARAM(&mut all as *mut _ as isize));
     }
     let place = |h: HWND| unsafe {
-        let (mut pid, mut cloaked, mut r) = (0, 0u32, RECT::default());
-        GetWindowThreadProcessId(h, Some(&mut pid));
+        let (mut hidden, mut cloaked, mut r) = (0, 0u32, RECT::default());
+        // One that keeps out of pictures is not in this one either.
+        let _ = GetWindowDisplayAffinity(h, &mut hidden);
         let style = WINDOW_EX_STYLE(GetWindowLongW(h, GWL_EXSTYLE) as u32);
-        let mut class = [0u16; 32];
-        let n = GetClassNameW(h, &mut class) as usize;
-        let desktop = matches!(String::from_utf16_lossy(&class[..n]).as_str(), "Progman" | "WorkerW");
-        if pid == GetCurrentProcessId() || desktop || !IsWindowVisible(h).as_bool() || IsIconic(h).as_bool() || style.contains(WS_EX_TRANSPARENT) {
+        if hidden == WDA_EXCLUDEFROMCAPTURE.0 || !is_target(&apps::class_of(h)) || !IsWindowVisible(h).as_bool() || IsIconic(h).as_bool() || style.contains(WS_EX_TRANSPARENT) {
             return None;
         }
         let _ = DwmGetWindowAttribute(h, DWMWA_CLOAKED, &mut cloaked as *mut _ as _, 4);
@@ -565,9 +591,14 @@ pub mod tests {
         assert_eq!((w, h, &px[..4], &px[px.len() - 4..]), (40, 110, &[10, 10, 200, 255][..], &[49, 119, 200, 255][..]));
         let dir = std::env::temp_dir().join(format!("winperch-shot-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let (a, b) = (save(&dir, "ekran", w, h, &px).unwrap(), save(&dir, "ekran", w, h, &px).unwrap());
+        let png = packed::encode_png(w, h, &px).unwrap();
+        let (a, b) = (save(&dir, "ekran", &png).unwrap(), save(&dir, "ekran", &png).unwrap());
         assert!(a != b && std::fs::read(&a).unwrap().starts_with(b"\x89PNG"));
-        assert!(save(&dir.join("yok"), "ekran", w, h, &px).is_err());
+        // A folder that cannot be written to does not cost the picture.
+        assert!(save(&dir.join("yok"), "ekran", &png).is_err());
+        let c_ = save_somewhere(&[dir.join("yok"), dir.clone()], "ekran", &png).unwrap();
+        assert!(c_ != a && c_ != b && c_.parent() == Some(&dir) && std::fs::read(&c_).unwrap() == png);
+        assert!(save_somewhere(&[dir.join("yok")], "ekran", &png).is_err());
         std::fs::remove_dir_all(&dir).unwrap();
         assert_eq!(c.dimmed().unwrap().cut(rect(0, 0, 1, 1)).2[..3], [45, 22, 90]);
     }
@@ -580,10 +611,23 @@ pub mod tests {
         p.from = Some(POINT { x: 58, y: 62 });
         assert!(p.area() == Some(rect(50, 50, 150, 150)) && !p.dragging());
         p.now = POINT { x: 20, y: 100 };
-        assert_eq!((p.area(), p.dragging()), (Some(rect(20, 62, 58, 100)), true));
+        // From the pixel pressed on to the one let go on.
+        assert_eq!((p.area(), p.dragging()), (Some(rect(20, 62, 59, 101)), true));
+        (p.from, p.now) = (Some(POINT { x: 0, y: 0 }), POINT { x: 399, y: 299 });
+        assert_eq!(p.area(), Some(c.at));
         // The label does not overflow the bottom and right of the screen.
         let t = tag(rect(350, 200, 399, 299), c.at);
         assert!(t.right <= 400 && t.bottom <= 300);
+    }
+
+    #[test]
+    fn a_click_means_a_program_not_the_dock() {
+        for yes in ["Notepad", "WinPerch.Paint", "WinPerch.Notes", "WinPerch.TextFile", "WinPerch.Note", "WinPerch.Editor", "Shell_TrayWnd"] {
+            assert!(is_target(yes), "{yes}");
+        }
+        for no in ["Progman", "WorkerW", "WinPerch.Dock", "WinPerch.SideDock", "WinPerch.Perch", "WinPerch.SidePerch", "WinPerch.Shadow", "WinPerch.Preview", "WinPerch.ContextMenu"] {
+            assert!(!is_target(no), "{no}");
+        }
     }
 
     #[test]
@@ -621,7 +665,7 @@ pub mod tests {
             r
         };
         let drag = act(vec![(WM_MOUSEMOVE, 0, 300, 200), (WM_LBUTTONDOWN, 1, 300, 200), (WM_MOUSEMOVE, 1, 150, 260), (WM_LBUTTONUP, 0, 150, 260)]);
-        assert_eq!(drag, Some(rect(at.left + 150, at.top + 200, at.left + 300, at.top + 260)));
+        assert_eq!(drag, Some(rect(at.left + 150, at.top + 200, at.left + 301, at.top + 261)));
         assert_eq!(act(vec![(WM_LBUTTONDOWN, 1, 300, 200), (WM_KEYDOWN, VK_ESCAPE.0 as usize, 0, 0)]), None);
         assert_eq!(act(vec![(WM_LBUTTONDOWN, 1, 300, 200), (WM_RBUTTONUP, 0, 0, 0)]), None);
         let (x, y) = (30 - at.left, 300 - at.top);
@@ -630,7 +674,7 @@ pub mod tests {
         let (w, h, px) = c.cut(drag.unwrap());
         unsafe {
             let owner = CreateWindowExW(WINDOW_EX_STYLE(0), w!("STATIC"), w!(""), WS_POPUP, 0, 0, 1, 1, None, None, None, None).unwrap();
-            copy(owner.0 as isize, w, h, &px);
+            assert!(copy(owner.0 as isize, w, h, &px));
             OpenClipboard(Some(owner)).unwrap();
             let memory = HGLOBAL(GetClipboardData(8).unwrap().0);
             let p = GlobalLock(memory) as *const u8;
@@ -661,6 +705,6 @@ pub mod tests {
         let (w, h, px) = to.cut(to.at);
         std::fs::create_dir_all("target/screens").unwrap();
         let _ = std::fs::remove_file("target/screens/selection.png");
-        save(Path::new("target/screens"), "selection", w, h, &px).unwrap();
+        save(Path::new("target/screens"), "selection", &packed::encode_png(w, h, &px).unwrap()).unwrap();
     }
 }

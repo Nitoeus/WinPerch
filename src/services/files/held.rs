@@ -3,7 +3,8 @@
 //! also slip through. Windows keeps every icon's image and program in its settings, so they are taken from
 //! there.
 
-use crate::image::{Pixels, decode_square};
+use crate::image::Pixels;
+use crate::packed::decode_square;
 use crate::reg::{self, number, text};
 use crate::taskbar;
 use std::collections::HashMap;

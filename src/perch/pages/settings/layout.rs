@@ -133,7 +133,7 @@ pub fn places(r: Rect, l: &Line) -> Vec<(Rect, Act)> {
 /// Picture `i` of `n` with its name, below the title of the row.
 pub fn picture(r: Rect, n: usize, i: usize) -> Rect {
     let w = (r.w - 2.0 * SIDE - (n as f32 - 1.0) * GAP) / n as f32;
-    Rect::new(r.x + SIDE + i as f32 * (w + GAP), r.y + 27.0, w, 49.0)
+    Rect::new(r.x + SIDE + i as f32 * (w + GAP), r.y + 27.0, w, 32.0 + sketch::NAME_H)
 }
 
 /// Control area aligned to the right edge, `w` wide.

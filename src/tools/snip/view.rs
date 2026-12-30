@@ -1,9 +1,9 @@
 //! Look of the screenshot program: sizes, clickable places, drawing. Does not change state.
 
 use super::recent::Look;
-use crate::gfx::{Align, Font, Gfx, Rect};
+use crate::gfx::{Align, Color, Font, Gfx, Rect};
 use crate::i18n;
-use crate::measure::{BODY, R_LARGE, R_MEDIUM, SMALL, STRONG};
+use crate::measure::{BODY, NAME, R_LARGE, R_MEDIUM, SMALL, STRONG};
 use crate::plate;
 use crate::shot::What;
 use crate::theme::Theme;
@@ -128,8 +128,7 @@ pub fn draw(g: &mut Gfx, t: &Theme, s: &Scene) {
     let buttons = shoots(s.screens);
     let n = buttons.len();
     for (i, b) in buttons.iter().enumerate() {
-        // The first is what is wanted most often.
-        plate::tile(g, t, shoot_at(i, n), (b.icon, &b.name), i == 0 && s.count.is_none(), s.hover == Some(b.act), s.count.is_none());
+        shoot(g, t, shoot_at(i, n), b, s.hover == Some(b.act), s.count.is_none());
     }
     delays(g, t, s);
     let lists = s.count.is_none() && !s.recent.is_empty();
@@ -156,6 +155,16 @@ pub fn draw(g: &mut Gfx, t: &Theme, s: &Scene) {
     if let Some(note) = s.note {
         pill(g, t, note, (STAGE.x + STAGE.w / 2.0, STAGE.y + STAGE.h - 40.0), STAGE, LABEL);
     }
+}
+
+/// Looks like the same button on the perch. `ready`: it can be pressed now.
+fn shoot(g: &mut Gfx, t: &Theme, r: Rect, b: &Button, over: bool, ready: bool) {
+    plate::card(g, t, r, R_LARGE);
+    plate::hover(g, t, r, R_LARGE, over);
+    let faint = |c: Color| if ready { c } else { c.a(0.45) };
+    let top = r.y + (r.h - 46.0) / 2.0;
+    g.icon(b.icon, Rect::new(r.x, top, r.w, 22.0), 170, faint(t.accent()));
+    g.text(&b.name, Rect::new(r.x + 2.0, top + 27.0, r.w - 4.0, 18.0), NAME.align(Align::Center), faint(t.ink));
 }
 
 fn delays(g: &mut Gfx, t: &Theme, s: &Scene) {

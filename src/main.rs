@@ -8,8 +8,8 @@ mod services;
 mod tools;
 
 // Every file reaches the others by short name: `crate::sys`, `crate::audio`.
-use base::runtime::{i18n, keys, log, options, quiet, reg, service, supervisor, sys};
-use base::ui::{anim, blocks, checks, flow, focus, gfx, glass, glide, hue, image, input, measure, page, plate, popup, shadow, size, surface, theme, window};
+use base::runtime::{disk, i18n, keys, log, options, quiet, reg, service, supervisor, sys};
+use base::ui::{anim, blocks, checks, flow, focus, gfx, glass, glide, hue, image, input, letters, measure, packed, page, plate, popup, profile, ruler, shadow, size, surface, theme, tile, window};
 use dock::sides;
 use services::files::{clips, convert, drop, held, kept, marks, notes, ocr, office, picker, shot};
 use services::shell::{actions, alarms, aliases, apps, badges, calc, commands, defaults, desks, ending, jump, own, pins, rates, recent, reminders, search, taskbar, tasks, tray, typo, units, versions};
@@ -19,7 +19,8 @@ fn main() {
     std::panic::set_hook(Box::new(|info| log::line(&format!("PANIC: {info}"))));
     let args: Vec<String> = std::env::args_os().skip(1).map(|a| a.to_string_lossy().into_owned()).collect();
     if args.first().is_some_and(|a| a == "--quit") {
-        return supervisor::quit();
+        // The installer goes on only if everything is closed.
+        std::process::exit(!supervisor::quit() as i32);
     }
     if let Some(tool) = args.first().and_then(|a| own::Own::of_option(a)) {
         return tools::run(tool, args.get(1).map(String::as_str));

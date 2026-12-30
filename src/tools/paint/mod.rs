@@ -11,6 +11,7 @@ use super::frame::{self, Frame, WM_MOUSELEAVE};
 use super::lens::Lens;
 use crate::gfx::Rect;
 use crate::image::Pixels;
+use crate::keys::{self, down};
 use crate::own::Own;
 use crate::window::{self, Program};
 use crate::{clips, i18n, log};
@@ -194,7 +195,7 @@ impl Paint {
     }
 
     fn read(&mut self, path: &Path) {
-        match files::read(path) {
+        match files::read_opaque(path) {
             Ok((w, h, px)) => {
                 let old = self.sheet.id;
                 self.sheet = Sheet::new(w, h, px);
@@ -235,8 +236,8 @@ impl Paint {
     fn paste_clipboard(&mut self) {
         let owner = self.frame.hwnd.0 as isize;
         if matches!(self.action, Action::Text { .. }) {
-            if let Some(t) = clips::take_text(owner) {
-                t.lines().next().unwrap_or("").chars().filter(|c| !c.is_control()).for_each(|c| _ = self.write(Some(c)));
+            if let Some(t) = clips::take_line(owner) {
+                t.chars().filter(|c| !c.is_control()).for_each(|c| _ = self.write(Some(c)));
             }
             return;
         }
@@ -253,6 +254,7 @@ impl Paint {
             self.asks = Some(then);
             self.palette = None;
             self.frame.dirty = true;
+            self.frame.come();
         } else {
             self.go(then);
         }
@@ -272,9 +274,12 @@ impl Paint {
     }
 
     fn undo(&mut self, back: bool) {
-        // What is being placed is undone first.
-        if self.placing() {
-            return self.cancel();
+        // What is still being drawn or placed is undone first; until it is done there is nothing to bring back.
+        if !matches!(self.action, Action::None) {
+            if back {
+                self.cancel();
+            }
+            return;
         }
         let size = self.sheet.size();
         if back { self.sheet.undo() } else { self.sheet.redo() }
@@ -332,7 +337,7 @@ impl Paint {
     }
 
     fn key(&mut self, key: VIRTUAL_KEY) {
-        let ctrl = down(VK_CONTROL);
+        let ctrl = keys::ctrl();
         if self.asks.is_some() {
             match key {
                 VK_ESCAPE => self.press(Part::Stay),
@@ -350,13 +355,16 @@ impl Paint {
             VK_N if ctrl => self.leave_for(Then::New),
             VK_C if ctrl => self.copy(),
             VK_V if ctrl => self.paste_clipboard(),
-            VK_OEM_PLUS | VK_ADD if ctrl => self.zoom_by(true, self.center()),
-            VK_OEM_MINUS | VK_SUBTRACT if ctrl => self.zoom_by(false, self.center()),
             VK_0 | VK_NUMPAD0 if ctrl => self.fit(true),
             VK_RETURN => self.apply(),
             VK_BACK => drop(self.write(None)),
             VK_ESCAPE if self.palette.take().is_some() => self.frame.dirty = true,
             VK_ESCAPE => self.cancel(),
+            _ if ctrl => {
+                if let Some(larger) = keys::larger(key) {
+                    self.zoom_by(larger, self.center());
+                }
+            }
             _ => {}
         }
     }
@@ -441,13 +449,14 @@ impl Paint {
     }
 
     fn wheel(&mut self, wp: WPARAM, at: (f32, f32)) {
-        let up = (wp.0 >> 16) as i16 as f32 / 120.0;
         if self.asks.is_some() {
             return;
         }
         if down(VK_CONTROL) {
-            return self.zoom_by(up > 0.0, at);
+            let n = keys::notches(wp);
+            return (0..n.abs()).for_each(|_| self.zoom_by(n > 0, at));
         }
+        let up = (wp.0 >> 16) as i16 as f32 / 120.0;
         let by = up * 90.0 * self.frame.scale / self.zoom;
         if down(VK_SHIFT) { self.middle.0 -= by } else { self.middle.1 -= by }
         self.settle();
@@ -458,10 +467,6 @@ impl Paint {
         let at = self.mouse.filter(|m| self.tool.brush() && self.hover.is_none() && self.table().has(m.0, m.1))?;
         Some((at.0, at.1, self.thick()? / 2.0 * self.zoom / self.frame.scale))
     }
-}
-
-fn down(key: VIRTUAL_KEY) -> bool {
-    unsafe { GetKeyState(key.0 as i32) < 0 }
 }
 
 impl Program for Paint {
@@ -501,10 +506,10 @@ impl Program for Paint {
 
     fn on_message(&mut self, msg: u32, wp: WPARAM, lp: LPARAM) {
         let at = self.frame.at(lp);
-        let size = self.frame.size;
+        let room = (self.frame.size, self.frame.scale);
         let taken = msg == WM_LBUTTONDOWN && self.part_at(at).is_some();
         let own = self.frame.on(msg, wp, lp, taken);
-        if self.frame.size != size {
+        if (self.frame.size, self.frame.scale) != room {
             self.settle();
         }
         if own {
@@ -539,6 +544,7 @@ impl Program for Paint {
         self.name_window();
         // Text or a pasted picture not yet put down counts too.
         window::ask_before_closing(self.sheet.edited || self.placing());
+        window::asking(self.asks.is_some());
     }
 }
 
@@ -548,7 +554,7 @@ mod tests {
     use crate::window::glass_queue;
     use windows::Win32::System::StationsAndDesktops::{CreateDesktopW, DESKTOP_CONTROL_FLAGS, SetThreadDesktop};
     use windows::Win32::System::WinRT::{RO_INIT_SINGLETHREADED, RoInitialize};
-    use windows::core::w;
+    use windows::core::{HSTRING, w};
 
     fn mouse(p: &mut Paint, msg: u32, (x, y): (f32, f32)) {
         let s = p.frame.scale;
@@ -580,13 +586,10 @@ mod tests {
         p.sheet.px[i..i + 3].try_into().unwrap()
     }
 
-    /// The real window on its own hidden desktop: every tool, undo, crop, a pasted picture, zoom, and the question
-    /// before unsaved work is lost. Nothing is saved or copied.
-    #[test]
-    #[ignore = "opens a hidden desktop"]
-    fn a_drawing_from_start_to_finish() {
-        let run = || unsafe {
-            let desk = CreateDesktopW(w!("WinPerchPaintTest"), None, None, DESKTOP_CONTROL_FLAGS(0), 0x1000_0000, None).unwrap();
+    /// The real window on its own hidden desktop.
+    fn with_paint(desk: &'static str, f: impl FnOnce(&mut Paint) + Send + 'static) {
+        let run = move || unsafe {
+            let desk = CreateDesktopW(&HSTRING::from(desk), None, None, DESKTOP_CONTROL_FLAGS(0), 0x1000_0000, None).unwrap();
             SetThreadDesktop(desk).unwrap();
             RoInitialize(RO_INIT_SINGLETHREADED).unwrap();
             let _queue = glass_queue().unwrap();
@@ -594,25 +597,141 @@ mod tests {
             let frame = Frame::new(hwnd, Own::Paint, |_| (1000.0, 700.0), Some(view::LEAST)).unwrap();
             let mut p = Paint::with(frame);
             p.frame();
+            f(&mut p);
+        };
+        std::thread::spawn(run).join().unwrap();
+    }
+
+    fn key(p: &mut Paint, held: &[VIRTUAL_KEY], key: VIRTUAL_KEY) {
+        keys::hold(held);
+        p.on_message(WM_KEYDOWN, WPARAM(key.0 as usize), LPARAM(0));
+        keys::hold(&[]);
+        p.frame();
+    }
+
+    fn write(p: &mut Paint, text: &str) {
+        text.chars().for_each(|c| p.on_message(WM_CHAR, WPARAM(c as usize), LPARAM(0)));
+    }
+
+    #[test]
+    #[ignore = "opens a hidden desktop"]
+    fn what_is_unfinished_is_undone_first() {
+        with_paint("WinPerchPaintUndoTest", |p| {
+            draw(p, (50.0, 50.0), (200.0, 50.0));
+            let one = p.sheet.px.clone();
+            // In the middle of the next stroke Ctrl+Z drops only that; there is nothing to do again meanwhile.
+            let (a, b) = (p.in_window((50.0, 90.0)), p.in_window((200.0, 90.0)));
+            for tool in [Tool::Pen, Tool::Box] {
+                click(p, Part::Tool(tool));
+                mouse(p, WM_LBUTTONDOWN, a);
+                mouse(p, WM_MOUSEMOVE, b);
+                key(p, &[VK_CONTROL], VK_Y);
+                assert!(p.sheet.shown != one && p.sheet.px == one, "{tool:?}");
+                key(p, &[VK_CONTROL], VK_Z);
+                mouse(p, WM_MOUSEMOVE, a);
+                mouse(p, WM_LBUTTONUP, a);
+                assert!(p.sheet.shown == one && p.sheet.px == one && p.sheet.can_undo(), "{tool:?}");
+            }
+            // The step before made the paper larger: the stroke going on does not fall off the smaller one.
+            let size = p.sheet.size();
+            click(p, Part::Tool(Tool::Pen));
+            p.paste(size.0 + 400, 60, [9, 8, 7, 255].repeat((size.0 as usize + 400) * 60));
+            click(p, Part::Apply);
+            let (a, b) = (p.in_window((size.0 as f32 + 300.0, 100.0)), p.in_window((size.0 as f32 + 350.0, 140.0)));
+            mouse(p, WM_LBUTTONDOWN, a);
+            key(p, &[VK_CONTROL], VK_Z);
+            mouse(p, WM_MOUSEMOVE, b);
+            mouse(p, WM_LBUTTONUP, b);
+            assert_eq!(p.sheet.size(), (size.0 + 400, size.1));
+            key(p, &[VK_CONTROL], VK_Z);
+            assert!(p.sheet.size() == size && p.sheet.px == one);
+            // Pasted and given up: the paper is as large as before, and what was undone can still be done again.
+            p.paste(size.0 + 400, 60, [9, 8, 7, 255].repeat((size.0 as usize + 400) * 60));
+            assert_eq!(p.sheet.size().0, size.0 + 400);
+            click(p, Part::Cancel);
+            assert!(p.sheet.size() == size && p.sheet.can_redo());
+            // One larger than can be shown is not taken.
+            p.paste(20_000, 1, vec![0; 80_000]);
+            assert!(p.sheet.size() == size && !p.placing() && p.note.as_deref() == Some(i18n::t("tools.paint.too_large")));
+            // Text being typed: Ctrl+Y leaves it alone, an emoji goes as one letter, Ctrl+Z drops it.
+            click(p, Part::Tool(Tool::Text));
+            draw(p, (100.0, 200.0), (100.0, 200.0));
+            write(p, "ab👩‍🚀");
+            key(p, &[VK_CONTROL], VK_Y);
+            key(p, &[], VK_BACK);
+            assert!(matches!(&p.action, Action::Text { text, .. } if text == "ab"));
+            key(p, &[VK_CONTROL], VK_Z);
+            assert!(!p.placing() && p.sheet.px == one);
+        });
+    }
+
+    #[test]
+    #[ignore = "opens a hidden desktop"]
+    fn an_opened_picture_is_not_empty_paper() {
+        with_paint("WinPerchPaintOpenTest", |p| {
+            let path = std::env::temp_dir().join(format!("winperch-paint-open-{}.png", std::process::id()));
+            files::write(&path, 640, 480, &[1, 2, 3, 255].repeat(640 * 480)).unwrap();
+            p.read(&path);
+            std::fs::remove_file(&path).unwrap();
+            p.paste(60, 40, [9, 8, 7, 255].repeat(60 * 40));
+            assert!(p.sheet.size() == (640, 480) && p.placing());
+            click(p, Part::Apply);
+            assert_eq!((at(p, 639, 479), p.sheet.can_undo()), ([1, 2, 3], true));
+            // Keys: where "+" lies on this keyboard; AltGr is no shortcut; small turns of the wheel add up.
+            let plus = unsafe { VkKeyScanW('+' as u16) };
+            let (held, k): (&[_], _) = (if plus >> 8 & 1 == 1 { &[VK_CONTROL, VK_SHIFT] } else { &[VK_CONTROL] }, VIRTUAL_KEY(plus as u16 & 0xff));
+            let zoom = p.zoom;
+            key(p, held, k);
+            let larger = p.zoom;
+            key(p, &[VK_CONTROL], VK_SUBTRACT);
+            assert!(larger > zoom && p.zoom < larger, "{zoom} {larger} {}", p.zoom);
+            let zoom = p.zoom;
+            key(p, &[VK_CONTROL, VK_MENU], VK_0);
+            assert_eq!(p.zoom, zoom);
+            let c = p.center();
+            keys::hold(&[VK_CONTROL]);
+            (0..11).for_each(|_| p.wheel(WPARAM(10 << 16), c));
+            assert_eq!(p.zoom, zoom);
+            p.wheel(WPARAM(10 << 16), c);
+            keys::hold(&[]);
+            assert!(p.zoom > zoom && p.zoom <= larger, "{zoom} {}", p.zoom);
+            // Closed while minimised: the question is on the screen.
+            p.frame.show();
+            unsafe {
+                let _ = ShowWindow(p.frame.hwnd, SW_MINIMIZE);
+                assert!(IsIconic(p.frame.hwnd).as_bool());
+            }
+            p.on_message(WM_CLOSE, WPARAM(0), LPARAM(0));
+            window::settle();
+            assert!(p.asks == Some(Then::Close) && !unsafe { IsIconic(p.frame.hwnd) }.as_bool());
+        });
+    }
+
+    /// Every tool, undo, crop, a pasted picture, zoom, and the question before unsaved work is lost. Nothing is saved
+    /// or copied.
+    #[test]
+    #[ignore = "opens a hidden desktop"]
+    fn a_drawing_from_start_to_finish() {
+        with_paint("WinPerchPaintTest", |p| {
             let (red, white) = ([0x2B, 0x35, 0xE5], [255; 3]);
-            click(&mut p, Part::Color(3));
-            draw(&mut p, (50.0, 50.0), (200.0, 50.0));
-            assert_eq!((at(&p, 120, 50), at(&p, 120, 70)), (red, white));
+            click(p, Part::Color(3));
+            draw(p, (50.0, 50.0), (200.0, 50.0));
+            assert_eq!((at(p, 120, 50), at(p, 120, 70)), (red, white));
             assert!(p.sheet.edited && p.sheet.can_undo());
             // Every shape leaves one step to undo.
             for t in [Tool::Marker, Tool::Eraser, Tool::Line, Tool::Arrow, Tool::Box, Tool::Ellipse] {
-                click(&mut p, Part::Tool(t));
+                click(p, Part::Tool(t));
                 let before = p.sheet.px.clone();
-                draw(&mut p, (100.0, 40.0), (300.0, 200.0));
+                draw(p, (100.0, 40.0), (300.0, 200.0));
                 assert!(p.sheet.px != before, "{t:?}");
-                click(&mut p, Part::Undo);
+                click(p, Part::Undo);
                 assert!(p.sheet.px == before, "{t:?}");
-                click(&mut p, Part::Redo);
+                click(p, Part::Redo);
             }
             // Text: typed, corrected, finished with Enter.
-            click(&mut p, Part::Tool(Tool::Text));
+            click(p, Part::Tool(Tool::Text));
             let before = p.sheet.px.clone();
-            draw(&mut p, (400.0, 300.0), (400.0, 300.0));
+            draw(p, (400.0, 300.0), (400.0, 300.0));
             "Ağaçx".chars().for_each(|c| p.on_message(WM_CHAR, WPARAM(c as usize), LPARAM(0)));
             p.on_message(WM_KEYDOWN, WPARAM(VK_BACK.0 as usize), LPARAM(0));
             assert!(p.placing() && p.sheet.px == before && p.sheet.shown != before && p.caret().is_some());
@@ -620,37 +739,37 @@ mod tests {
             p.on_message(WM_KEYDOWN, WPARAM(VK_RETURN.0 as usize), LPARAM(0));
             assert!(!p.placing() && p.sheet.px != before);
             // Eyedropper and fill.
-            click(&mut p, Part::Tool(Tool::Fill));
-            click(&mut p, Part::Color(8));
-            draw(&mut p, (5.0, 5.0), (5.0, 5.0));
-            assert_eq!(at(&p, 1, 1), [0xE5, 0x88, 0x1E]);
-            click(&mut p, Part::Color(0));
-            click(&mut p, Part::Tool(Tool::Picker));
-            draw(&mut p, (5.0, 5.0), (5.0, 5.0));
+            click(p, Part::Tool(Tool::Fill));
+            click(p, Part::Color(8));
+            draw(p, (5.0, 5.0), (5.0, 5.0));
+            assert_eq!(at(p, 1, 1), [0xE5, 0x88, 0x1E]);
+            click(p, Part::Color(0));
+            click(p, Part::Tool(Tool::Picker));
+            draw(p, (5.0, 5.0), (5.0, 5.0));
             assert_eq!(p.color, COLORS[8]);
             // Any colour from the palette; the first click outside only closes it.
-            click(&mut p, Part::More);
-            click(&mut p, Part::Palette);
+            click(p, Part::More);
+            click(p, Part::Palette);
             assert!(p.palette.is_some() && p.color != COLORS[8]);
             let (px, spot) = (p.sheet.px.clone(), p.in_window((500.0, 400.0)));
-            click_outside(&mut p, spot);
+            click_outside(p, spot);
             assert!(p.palette.is_none() && p.sheet.px == px);
             // Crop, given up and applied.
-            click(&mut p, Part::Tool(Tool::Crop));
+            click(p, Part::Tool(Tool::Crop));
             let size = p.sheet.size();
-            draw(&mut p, (10.0, 20.0), (210.0, 120.0));
+            draw(p, (10.0, 20.0), (210.0, 120.0));
             assert!(p.placing());
-            click(&mut p, Part::Cancel);
+            click(p, Part::Cancel);
             assert!(!p.placing() && p.sheet.size() == size);
-            draw(&mut p, (10.0, 20.0), (210.0, 120.0));
-            click(&mut p, Part::Apply);
+            draw(p, (10.0, 20.0), (210.0, 120.0));
+            click(p, Part::Apply);
             assert_eq!(p.sheet.size(), (200, 100));
             // A larger pasted picture makes room; it can be moved until it is put down.
             p.paste(300, 60, [9, 8, 7, 255].repeat(300 * 60));
             assert_eq!(p.sheet.size(), (300, 100));
-            draw(&mut p, (150.0, 30.0), (150.0, 60.0));
-            click(&mut p, Part::Apply);
-            assert_eq!((at(&p, 150, 60), at(&p, 0, 5)), ([9, 8, 7], [0xE5, 0x88, 0x1E]));
+            draw(p, (150.0, 30.0), (150.0, 60.0));
+            click(p, Part::Apply);
+            assert_eq!((at(p, 150, 60), at(p, 0, 5)), ([9, 8, 7], [0xE5, 0x88, 0x1E]));
             // The place under the mouse stays there while zooming, once the picture is larger than the window.
             let spot = p.center();
             (0..6).for_each(|_| p.zoom_by(true, spot));
@@ -660,27 +779,26 @@ mod tests {
             p.frame();
             let now = p.on_picture(spot);
             assert!(p.zoom == 16.0 && (now.0 - before.0).abs() < 0.2 && (now.1 - before.1).abs() < 0.2, "{before:?} {now:?}");
-            click(&mut p, Part::Fit);
+            click(p, Part::Fit);
             // Unsaved: closing asks, and drawing waits for the answer.
             p.on_message(WM_CLOSE, WPARAM(0), LPARAM(0));
             assert_eq!(p.asks, Some(Then::Close));
             let px = p.sheet.px.clone();
-            click(&mut p, Part::Stay);
+            click(p, Part::Stay);
             assert!(p.asks.is_none() && p.sheet.px == px && p.sheet.edited);
-            click(&mut p, Part::New);
+            click(p, Part::New);
             assert_eq!(p.asks, Some(Then::New));
-            click(&mut p, Part::Discard);
+            click(p, Part::Discard);
             assert!(p.sheet.untouched() && p.asks.is_none() && p.sheet.w > 400);
             // Losing the mouse in the middle of a stroke drops it.
-            click(&mut p, Part::Tool(Tool::Pen));
+            click(p, Part::Tool(Tool::Pen));
             let (a, b) = (p.in_window((50.0, 50.0)), p.in_window((90.0, 90.0)));
-            mouse(&mut p, WM_LBUTTONDOWN, a);
-            mouse(&mut p, WM_MOUSEMOVE, b);
+            mouse(p, WM_LBUTTONDOWN, a);
+            mouse(p, WM_MOUSEMOVE, b);
             assert!(p.sheet.shown != p.sheet.px);
             p.on_message(WM_CAPTURECHANGED, WPARAM(0), LPARAM(0));
             assert!(p.sheet.shown == p.sheet.px && p.sheet.untouched() && p.frame.gfx.is_some());
-        };
-        std::thread::spawn(run).join().unwrap();
+        });
     }
 
     fn click_outside(p: &mut Paint, at: (f32, f32)) {

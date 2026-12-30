@@ -1,7 +1,7 @@
 //! Pinned clipboard items on disk: one file each in `clipboard`, named by its id. Text as is, pictures as PNG.
 
 use crate::clips::{Clip, Picture, What};
-use crate::log;
+use crate::{disk, log};
 use std::path::{Path, PathBuf};
 
 pub fn dir() -> PathBuf {
@@ -17,11 +17,7 @@ pub fn save(dir: &Path, c: &Clip) {
         What::Text(t) => ("txt", t.as_bytes()),
         What::Picture(p) => ("png", &p.png[..]),
     };
-    // Written under another name first: if cut short, no half item is left.
-    let temp = path(dir, c.id, "tmp");
-    let done = std::fs::create_dir_all(dir).and_then(|_| std::fs::write(&temp, data)).and_then(|_| std::fs::rename(&temp, path(dir, c.id, kind)));
-    if let Err(e) = done {
-        let _ = std::fs::remove_file(&temp);
+    if let Err(e) = disk::replace(&path(dir, c.id, kind), data) {
         log::line(&format!("could not save the pinned clipboard item: {e}"));
     }
 }

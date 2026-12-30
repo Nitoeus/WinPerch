@@ -114,11 +114,18 @@ impl Row {
 pub enum Spot {
     /// Above this point, centred on it.
     Above(POINT),
+    /// Above this point, its right end at it.
+    AboveEnd(POINT),
     /// Its corner is at this point; does not open towards a side where it does not fit.
     At(POINT),
 }
 
 impl Spot {
+    pub fn point(self) -> POINT {
+        let (Self::Above(p) | Self::AboveEnd(p) | Self::At(p)) = self;
+        p
+    }
+
     pub fn cursor() -> Self {
         let mut p = POINT::default();
         unsafe {
@@ -355,7 +362,7 @@ fn window() -> Option<HWND> {
 
 unsafe fn run(hwnd: HWND, owner: HWND, mut m: Menu, spot: Spot) -> windows::core::Result<usize> {
     unsafe {
-        let (Spot::Above(p) | Spot::At(p)) = spot;
+        let p = spot.point();
         let monitor = MonitorFromPoint(p, MONITOR_DEFAULTTONEAREST);
         let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
         let _ = GetMonitorInfoW(monitor, &mut info);
@@ -367,7 +374,7 @@ unsafe fn run(hwnd: HWND, owner: HWND, mut m: Menu, spot: Spot) -> windows::core
 
         let tall = m.tallest();
         let (over, below) = ((p.y - screen.top) as f32 / k - EDGE, (screen.bottom - p.y) as f32 / k - EDGE);
-        m.up = matches!(spot, Spot::Above(_)) || (below < tall && over > below);
+        m.up = !matches!(spot, Spot::At(_)) || (below < tall && over > below);
         m.tall = tall.min(if m.up { over } else { below }).max(ITEM + 2.0 * PAD);
         let size = (px(WIDTH.1 + 2.0 * AROUND), px(m.tall + 2.0 * AROUND));
         let mut g = Gfx::new(hwnd, size.0 as u32, size.1 as u32, k)?;
@@ -375,6 +382,7 @@ unsafe fn run(hwnd: HWND, owner: HWND, mut m: Menu, spot: Spot) -> windows::core
         let w = px(m.w);
         let left = match spot {
             Spot::Above(_) => p.x - w / 2,
+            Spot::AboveEnd(_) => p.x - w,
             Spot::At(_) if p.x + w > screen.right - px(EDGE) => p.x - w,
             Spot::At(_) => p.x,
         };
@@ -547,7 +555,7 @@ fn let_go(key: VIRTUAL_KEY) {
 }
 
 /// Was a mouse button pressed since the last call? Presses in other windows are seen too.
-fn clicks() -> bool {
+pub fn clicks() -> bool {
     [VK_LBUTTON, VK_RBUTTON, VK_MBUTTON].into_iter().fold(false, |any, k| unsafe { GetAsyncKeyState(k.0 as i32) } != 0 || any)
 }
 
@@ -589,14 +597,11 @@ mod tests {
     use super::*;
 
     fn menu(files: usize) -> Menu {
-        use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx};
-        // The shell gives no icon to a thread that has not asked for its services.
-        let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
         let mut rows = vec![Row::title("Son kullanılanlar")];
         rows.extend((0..files).map(|i| Row::new(100 + i, '\u{E8A5}', ["Rapor 2026.docx", "Bütçe taslağı, son hali, düzeltilmiş ve onaylanmış.xlsx", "notlar.txt"][i % 3])));
         rows.extend([
             Row::line(),
-            Row::new(10, ' ', "Belge1 - Word").picture(crate::search::shell_icon("C:\\Windows\\notepad.exe")),
+            Row::new(10, ' ', "Belge1 - Word").picture(crate::search::sample_icon("C:\\Windows\\notepad.exe")),
             Row::line(),
             Row::new(1, '\u{E8A7}', "Yeni pencere"),
             Row::new(2, '\u{E77A}', "Sabitlemeyi kaldır").note("Ctrl + P"),

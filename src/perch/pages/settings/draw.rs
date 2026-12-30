@@ -121,8 +121,8 @@ fn row(g: &mut Gfx, s: &Scene, t: &Theme, r: Rect, l: &Line) {
     if l.note.is_empty() {
         g.text(&l.title, text, NAME, t.ink);
     } else {
-        g.text(&l.title, Rect::new(text.x, r.y + 4.0, text.w, 18.0), NAME, t.ink);
-        g.text(&l.note, Rect::new(text.x, r.y + 20.0, text.w, 15.0), TINY, t.dim);
+        g.text(&l.title, Rect::new(text.x, r.y + 3.0, text.w, 18.0), NAME, t.ink);
+        g.text(&l.note, Rect::new(text.x, r.y + 20.0, text.w, 16.0), SMALL, t.dim);
     }
     let over = |act: &Act| s.hover == Some(*act);
     match &l.control {
